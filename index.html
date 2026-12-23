@@ -135,7 +135,8 @@
       ・操作は<b>ドラッグで引く</b>か、向きを決めて<b>「引っ張る」長押し</b>。少しずつ引いて様子を見よう。<br>
       ・<b>↺↻長押し</b>で大根を軸にぐるっと回転（先が横の円を描きます）。半回転すると曲がりが反対側になり、手前向きだと引く向きが合わせにくくなります。<br>
       ・長くなると重みで垂れて地面に当たります。<b>手前向きに回す</b>と当たらなくなります。<br>
-      ・<b>🪏土をやわらかく</b>＝しばらく負担がたまりにくい。<b>💧水</b>＝大根が太くなって折れにくくなる。50cm抜くごとに各+1回。
+      ・<b>🪏土をやわらかく</b>＝しばらく負担がたまりにくい。<b>💧水</b>＝大根が太くなって折れにくくなる。50cm抜くごとに各+1回。<br>
+      ・たまに<b>🌬️風</b>が吹きます。予告が出たら、引くのをやめて<b>指を大根の上に動かさず置いて</b>しっかり押さえて。押さえていないと大きく揺れて折れるかも！
     </div>
     <div class="volRow"><span class="lab">🎵 BGM</span><input type="range" class="bgmRange" min="0" max="10" step="1"><span class="num bgmNum">5</span></div>
     <div class="volRow"><span class="lab">🔊 効果音</span><input type="range" class="seRange" min="0" max="10" step="1"><span class="num seNum">5</span></div>
@@ -246,6 +247,11 @@ var softenCount = 3, waterCount = 3, milestone = 0;
 var pullHeld = false, dragSpeed = 0, pendingDrag = 0, angleKeyDir = 0, rotKeyDir = 0;
 var groundContact = false, nearGround = false, lastDiff = 0, pullingNow = false;
 var breakAnim = 0, resultShown = false;
+/* 風ギミック: calm(穏やか) → warn(予告) → gust(突風) → calm… */
+var windPhase = 'calm', windTimer = 999, windDir = 1, windStrength = 1;
+var windHolding = false;         /* 突風中に指でしっかり押さえているか */
+var finger = null;               /* キャンバス上の指 {id,x,y,speed,lastMove} */
+var windLeaves = [];             /* 風で舞う葉っぱ */
 var particles = [], clouds = [], birds = [], grassBlades = [], flowers = [], soilSpecks = [];
 var best = parseInt(localStorage.getItem('daikon_best') || '0', 10) || 0;
 var bgmVol = clamp(parseInt(localStorage.getItem('daikon_bgm_vol') || '5', 10), 0, 10);
@@ -301,7 +307,8 @@ function radishPoints(){
   for (var i = 0; i <= N; i++){
     var t = i / N;
     var scale = clamp(1 + z3 / 850, 0.72, 1.42);        /* 手前ほど大きく、奥ほど小さく */
-    var sxRaw = (x3 + pullTilt * lenPx * t * 0.22 * (0.35 + 0.65 * Math.abs(cosPhi))) * scale;
+    var sxRaw = (x3 + pullTilt * lenPx * t * 0.22 * (0.35 + 0.65 * Math.abs(cosPhi))) * scale
+      + windSwayPx(t); /* 風でしなる（押さえていると小さい） */
     var sx = ex.x + Math.tanh(sxRaw / (W * 0.40)) * (W * 0.40); /* 画面内に収める */
     var sy = ex.y - y3 * scale;
     if (state === 'broken') sy += breakAnim * breakAnim * 70 * t;
@@ -325,8 +332,70 @@ function checkGround(){
   nearGround = nearGroundFor(pulled, phi);
 }
 
+/* ================= 風ギミック ================= */
+/* 次の風までの間隔(秒)。長く抜くほど少しだけ頻繁になる */
+function nextWindInterval(){
+  return (15 + Math.random() * 15) * clamp(1 - pulled / 4000, 0.72, 1);
+}
+function scheduleWind(first){
+  windPhase = 'calm';
+  windTimer = first ? 12 + Math.random() * 8 : nextWindInterval();
+}
+function startWindWarn(dir){
+  if (state !== 'playing') return;
+  windPhase = 'warn';
+  windTimer = 1.3; /* 予告の長さ(秒) */
+  windDir = dir ? Math.sign(dir) : (Math.random() < 0.5 ? -1 : 1);
+  /* 長く抜くほど少し強くなる（上限あり） */
+  windStrength = clamp(0.85 + pulled / 1400, 0.85, 1.3) * (0.92 + Math.random() * 0.16);
+}
+function startGust(){
+  windPhase = 'gust';
+  windTimer = 2.4 + Math.random() * 1.0; /* 突風の長さ(秒) */
+  pendingDrag = 0; /* 風の間に意図せず引かれないように */
+  if (finger && dragStart) dragStart = { x: finger.x, y: finger.y };
+}
+function endGust(){
+  scheduleWind(false);
+  pendingDrag = 0;
+  if (finger){ dragLast = { x: finger.x, y: finger.y }; dragStart = { x: finger.x, y: finger.y }; }
+}
+/* 指から大根の線までの最短距離(px) */
+function fingerDistToRadish(){
+  if (!finger) return Infinity;
+  var pts = radishPoints().pts, bestD = Infinity;
+  for (var i = 0; i < pts.length - 1; i++){
+    var ax = pts[i].x, ay = pts[i].y, bx = pts[i + 1].x, by = pts[i + 1].y;
+    var dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy || 1;
+    var t = clamp(((finger.x - ax) * dx + (finger.y - ay) * dy) / len2, 0, 1);
+    var d = Math.hypot(finger.x - (ax + dx * t), finger.y - (ay + dy * t));
+    if (d < bestD) bestD = d;
+  }
+  return bestD;
+}
+/* しっかり持っているか: 指が大根の上(70px以内)にあって、ほぼ動いていない */
+function checkHolding(){
+  if (!finger) return false;
+  if (finger.speed > 85) return false; /* 指を動かしていると押さえていない扱い */
+  return fingerDistToRadish() <= 70;
+}
+/* 風の見た目の強さ 0..1（予告で少し、突風で大きく） */
+function windVisual(){
+  if (windPhase === 'warn') return 0.35;
+  if (windPhase === 'gust') return 1;
+  return 0;
+}
+/* 風で大根がしなる量(px)。押さえていると小さい */
+function windSwayPx(t){
+  var v = windVisual();
+  if (!v) return 0;
+  var amp = windPhase === 'gust' ? (windHolding ? 5 : 20 * windStrength) : 4;
+  return windDir * amp * t * t * (0.75 + 0.45 * Math.sin(timeNow * 8.5));
+}
+
 /* ================= 音 ================= */
 var AC = null, bgmGain = null, seGain = null, creakOsc = null, creakGain = null, bgmTimer = null, bgmStep = 0;
+var windGain = null, windFilter = null;
 function initAudio(){
   if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
   var Ctx = window.AudioContext || window.webkitAudioContext;
@@ -340,6 +409,20 @@ function initAudio(){
   creakGain = AC.createGain(); creakGain.gain.value = 0;
   creakOsc.connect(cf); cf.connect(creakGain); creakGain.connect(seGain);
   creakOsc.start();
+  /* 風の音（ノイズのループ。音量は風の状態で変える。効果音バーに連動） */
+  var wlen = AC.sampleRate * 2, wbuf = AC.createBuffer(1, wlen, AC.sampleRate), wd = wbuf.getChannelData(0);
+  var last = 0;
+  for (var wi = 0; wi < wlen; wi++){ /* 少し丸めたノイズ */
+    var white = Math.random() * 2 - 1;
+    last = last * 0.72 + white * 0.28;
+    wd[wi] = last * 2.4;
+  }
+  var wsrc = AC.createBufferSource(); wsrc.buffer = wbuf; wsrc.loop = true;
+  windFilter = AC.createBiquadFilter(); windFilter.type = 'bandpass';
+  windFilter.frequency.value = 480; windFilter.Q.value = 0.7;
+  windGain = AC.createGain(); windGain.gain.value = 0;
+  wsrc.connect(windFilter); windFilter.connect(windGain); windGain.connect(seGain);
+  wsrc.start();
   startBgm();
 }
 var MELODY = [523,587,659,784, 659,587,523,587, 440,523,587,659, 587,523,440,0,
@@ -436,9 +519,12 @@ function drawBackground(dt){
   sg.addColorStop(0, '#fff6b8'); sg.addColorStop(1, '#ffc92e');
   ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(0, 0, 34, 0, 6.29); ctx.fill();
   ctx.restore();
-  /* 雲（常時流れる） */
+  /* 雲（常時流れる。風のときは風向きに速く流れる） */
+  var wv = windVisual();
   clouds.forEach(function(c){
-    c.x += c.v * dt; if (c.x > 1.25) c.x = -0.25;
+    c.x += (c.v + wv * windDir * 0.055) * dt;
+    if (c.x > 1.25) c.x = -0.25;
+    if (c.x < -0.25) c.x = 1.25;
     drawCloud(c.x * W, c.y * H + 40, c.s * clamp(W / 420, 0.7, 1.15));
   });
   /* 鳥 */
@@ -470,7 +556,8 @@ function drawBackground(dt){
   /* 草花 */
   flowers.forEach(function(f){
     var fx = f.x * W, fy = groundY - 3 - f.y * 16;
-    var sway = Math.sin(timeNow * 2 + f.ph) * 2;
+    var sway = Math.sin(timeNow * 2 + f.ph) * 2
+      + windVisual() * windDir * (5 + Math.sin(timeNow * 7 + f.ph) * 3); /* 風でざわつく */
     ctx.strokeStyle = '#3e8e3a'; ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.moveTo(fx, groundY); ctx.quadraticCurveTo(fx + sway, fy + 6, fx + sway * 1.6, fy); ctx.stroke();
     ctx.fillStyle = f.c;
@@ -496,7 +583,8 @@ function drawBackground(dt){
   ctx.fillStyle = '#57b84a'; ctx.fillRect(0, groundY - 5, W, 8);
   ctx.strokeStyle = '#3e9c34'; ctx.lineWidth = 2; ctx.lineCap = 'round';
   grassBlades.forEach(function(g){
-    var gx = g.x * W, sway = Math.sin(timeNow * 2.4 + g.ph) * 3;
+    var gx = g.x * W, sway = Math.sin(timeNow * 2.4 + g.ph) * 3
+      + windVisual() * windDir * (7 + Math.sin(timeNow * 8 + g.ph) * 4); /* 風でなびく */
     ctx.beginPath(); ctx.moveTo(gx, groundY - 3);
     ctx.quadraticCurveTo(gx + sway * 0.5, groundY - g.h * 0.6, gx + sway, groundY - g.h);
     ctx.stroke();
@@ -656,7 +744,9 @@ function drawRadish(){
     ctx.strokeStyle = 'rgba(160,150,120,.7)'; ctx.stroke();
   }
   /* 葉っぱ */
-  var tip = r.tip, sway = Math.sin(timeNow * 2.2) * 0.06;
+  var tip = r.tip, sway = Math.sin(timeNow * 2.2) * 0.06
+    + windVisual() * windDir * (windHolding ? 0.05 : 0.22)
+    + windVisual() * Math.sin(timeNow * 11) * (windHolding ? 0.02 : 0.09); /* 風で葉がばたつく */
   ctx.save(); ctx.translate(tip.x + shX, tip.y); ctx.rotate(r.theta + sway);
   ctx.scale(tip.scale, tip.scale);
   var leafCols = ['#3e9c34', '#57b84a', '#2e7d1c', '#6fce5a', '#479e3a'];
@@ -706,6 +796,52 @@ function drawParticles(dt){
   });
   ctx.globalAlpha = 1;
 }
+/* 風で舞う葉っぱ */
+function spawnWindLeaf(){
+  var fromLeft = windDir > 0;
+  windLeaves.push({
+    x: fromLeft ? -16 : W + 16,
+    y: 60 + Math.random() * (groundY - 80),
+    vx: windDir * (190 + Math.random() * 230) * (windPhase === 'gust' ? 1 : 0.45),
+    vy: (Math.random() - 0.5) * 60,
+    rot: Math.random() * 6.28, vr: (Math.random() - 0.5) * 9,
+    s: 4 + Math.random() * 5,
+    c: ['#57b84a', '#7ed957', '#a8d94e', '#3e9c34'][(Math.random() * 4) | 0]
+  });
+}
+function drawWindLeaves(dt){
+  windLeaves = windLeaves.filter(function(l){ return l.x > -40 && l.x < W + 40 && l.y < groundY + 10; });
+  windLeaves.forEach(function(l){
+    l.x += l.vx * dt; l.y += (l.vy + Math.sin(timeNow * 6 + l.rot) * 36) * dt; l.rot += l.vr * dt;
+    ctx.save(); ctx.translate(l.x, l.y); ctx.rotate(l.rot);
+    ctx.fillStyle = l.c;
+    ctx.beginPath(); ctx.ellipse(0, 0, l.s, l.s * 0.45, 0, 0, 6.29); ctx.fill();
+    ctx.restore();
+  });
+  /* 風の筋（突風のとき） */
+  if (windPhase === 'gust'){
+    ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+    for (var i = 0; i < 6; i++){
+      var yy = 90 + i * (groundY - 140) / 6 + Math.sin(timeNow * 3 + i * 2.1) * 14;
+      var xx = ((timeNow * (420 + i * 60) * windDir + i * 173) % (W + 260) + W + 260) % (W + 260) - 130;
+      ctx.beginPath(); ctx.moveTo(xx, yy);
+      ctx.quadraticCurveTo(xx + windDir * 42, yy - 7, xx + windDir * 88, yy);
+      ctx.stroke();
+    }
+  }
+  /* 押さえている指の表示 */
+  if (state === 'playing' && windPhase !== 'calm' && finger){
+    ctx.save();
+    ctx.strokeStyle = windHolding ? 'rgba(46,170,60,.95)' : 'rgba(240,140,30,.95)';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(finger.x, finger.y, 30 + Math.sin(timeNow * 6) * 3, 0, 6.29); ctx.stroke();
+    if (windHolding){
+      ctx.font = '34px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('✋', finger.x, finger.y - 40);
+    }
+    ctx.restore();
+  }
+}
 
 /* ================= ゲーム進行 ================= */
 function newGame(){
@@ -714,7 +850,9 @@ function newGame(){
   waterUses = 0; softenLeft = 0; softenCount = 3; waterCount = 3; milestone = 0;
   pullHeld = false; dragSpeed = 0; pendingDrag = 0; groundContact = false; nearGround = false;
   breakAnim = 0; resultShown = false; particles = [];
+  windHolding = false; finger = null; windLeaves = [];
   state = 'playing';
+  scheduleWind(true); /* 開始直後は吹かない（最初の風は12〜20秒後） */
   syncAngleUI(); syncItems(); updateHUD();
 }
 function toast(msg){
@@ -724,6 +862,7 @@ function toast(msg){
 }
 function finish(){
   state = 'broken'; pullHeld = false; dragSpeed = 0; pendingDrag = 0;
+  windPhase = 'calm'; windTimer = 999; windHolding = false; /* 結果画面で風は吹かない */
   var ex = exitPoint();
   sfx.breakIt();
   spawnParticles(ex.x, groundY, 34, ['#8a5f36', '#5b3d20', '#c9a35f'], 190, 520, 4);
@@ -754,8 +893,19 @@ function update(dt){
   checkGround();
   pullingNow = false;
   if (state === 'playing'){
-    var speed = 0; /* cm/秒 */
-    if (pullHeld) speed = 12;
+    /* --- 風の進行 --- */
+    if (finger) finger.speed = Math.max(0, finger.speed - 700 * dt); /* 止めればすぐ静止扱い */
+    windTimer -= dt;
+    if (windPhase === 'calm' && windTimer <= 0) startWindWarn();
+    else if (windPhase === 'warn' && windTimer <= 0) startGust();
+    else if (windPhase === 'gust' && windTimer <= 0) endGust();
+    /* 引っ張り続けている間は押さえている扱いにならない */
+    windHolding = windPhase !== 'calm' ? (checkHolding() && !pullHeld) : false;
+    if (windPhase !== 'calm' && Math.random() < (windPhase === 'gust' ? 0.8 : 0.3)) spawnWindLeaf();
+    var gusting = windPhase === 'gust';
+    var speed = 0; /* cm/秒。突風の間は押さえることに集中（進行は止まる） */
+    if (gusting) pendingDrag = 0;
+    else if (pullHeld) speed = 12;
     else if (pendingDrag > 0){
       var consume = Math.min(pendingDrag, 17 * dt); /* ドラッグ分を上限速度で消費 */
       pendingDrag -= consume;
@@ -764,7 +914,19 @@ function update(dt){
     dragSpeed = speed;
     var bend = idealAngleAt(curve, pulled);
     lastDiff = pullDiff(pullAngle, bend, phi);
-    if (speed > 0.1){
+    if (gusting){
+      if (windHolding){
+        stress -= 2 * dt; /* しっかり押さえていれば安全（少し回復） */
+      } else {
+        /* 押さえていないと大きく揺れて負担が速くたまる。
+           引っ張り続けたり指を動かしているとさらに速い */
+        var wrate = 22 * windStrength;
+        if (pullHeld || (finger && finger.speed > 85)) wrate += 16;
+        if (softenLeft > 0) wrate *= 0.6;
+        stress += wrate * dt;
+        if (stress >= maxStressFor(waterUses)){ stress = maxStressFor(waterUses); finish(); }
+      }
+    } else if (speed > 0.1){
       pullingNow = true;
       pulled += speed * dt;
       var rate = stressRate(lastDiff, { softened: softenLeft > 0, groundContact: groundContact });
@@ -792,12 +954,26 @@ function update(dt){
   /* きしみ音 */
   if (AC && creakGain){
     var target = 0;
-    if (state === 'playing' && pullingNow && lastDiff > TOLERANCE_DEG && seVol > 0){
+    var creaking = state === 'playing' && seVol > 0 &&
+      ((pullingNow && lastDiff > TOLERANCE_DEG) ||
+       (windPhase === 'gust' && !windHolding)); /* 突風で揺れるときしむ */
+    if (creaking){
       target = 0.015 + (stress / maxStressFor(waterUses)) * 0.06;
       creakOsc.frequency.value = 95 + lastDiff * 2.6 + (stress / maxStressFor(waterUses)) * 130
         + Math.sin(timeNow * 31) * 9;
     }
     creakGain.gain.setTargetAtTime(target, AC.currentTime, 0.05);
+  }
+  /* 風の音: 予告で小さく近づき、突風で大きく。押さえていると少し静か */
+  if (AC && windGain){
+    var wtarget = 0, wfreq = 480;
+    if (state === 'playing' && windPhase === 'warn'){ wtarget = 0.05; wfreq = 420; }
+    else if (state === 'playing' && windPhase === 'gust'){
+      wtarget = windHolding ? 0.11 : 0.22;
+      wfreq = 680 + Math.sin(timeNow * 2.7) * 190;
+    }
+    windGain.gain.setTargetAtTime(wtarget, AC.currentTime, 0.18);
+    windFilter.frequency.setTargetAtTime(wfreq, AC.currentTime, 0.2);
   }
   updateHUD();
 }
@@ -813,7 +989,22 @@ function updateHUD(){
   $('stressState').textContent = state === 'broken' ? '折れた！'
     : ratio < 0.3 ? 'らくらく' : ratio < 0.6 ? 'きしんでる…' : ratio < 0.85 ? 'あぶない！' : '折れそう！！';
   var warn = $('warn');
-  if (state === 'playing' && groundContact){ warn.textContent = '⚠️ 地面に当たってる！↺↻で手前向きに回して'; warn.style.display = 'block'; }
+  warn.style.background = 'rgba(200,40,30,.92)';
+  if (state === 'playing' && windPhase === 'warn'){
+    warn.textContent = '🌬️ 風が来る！大根に指を置いて押さえて！';
+    warn.style.background = 'rgba(230,130,20,.95)';
+    warn.style.display = 'block';
+  }
+  else if (state === 'playing' && windPhase === 'gust' && windHolding){
+    warn.textContent = '✋ 押さえてる！そのまま…';
+    warn.style.background = 'rgba(46,140,40,.92)';
+    warn.style.display = 'block';
+  }
+  else if (state === 'playing' && windPhase === 'gust'){
+    warn.textContent = '🌬️ 突風！大根に指を置いて押さえて！！';
+    warn.style.display = 'block';
+  }
+  else if (state === 'playing' && groundContact){ warn.textContent = '⚠️ 地面に当たってる！↺↻で手前向きに回して'; warn.style.display = 'block'; }
   else if (state === 'playing' && nearGround){ warn.textContent = '地面に着きそう…↺↻で手前向きに回すと当たらないよ'; warn.style.display = 'block'; }
   else warn.style.display = 'none';
   $('softenBtn').classList.toggle('active', softenLeft > 0);
@@ -856,11 +1047,27 @@ cv.addEventListener('pointerdown', function(e){
   initAudio();
   if (state !== 'playing') return;
   dragId = e.pointerId; dragLast = { x: e.clientX, y: e.clientY }; dragStart = dragLast;
+  finger = { id: e.pointerId, x: e.clientX, y: e.clientY, speed: 0, lastTs: e.timeStamp || 0 };
   cv.setPointerCapture(e.pointerId);
 });
 cv.addEventListener('pointermove', function(e){
   if (e.pointerId !== dragId || state !== 'playing' || !dragLast) return;
   var dx = e.clientX - dragLast.x, dy = e.clientY - dragLast.y;
+  /* 指の位置と速さ（風のときに「動かさず押さえているか」の判定用） */
+  if (finger && finger.id === e.pointerId){
+    var dts = ((e.timeStamp || 0) - finger.lastTs) / 1000;
+    if (dts > 0.001){
+      var inst = Math.hypot(dx, dy) / dts;
+      finger.speed = finger.speed * 0.45 + Math.min(inst, 2000) * 0.55;
+    }
+    finger.x = e.clientX; finger.y = e.clientY; finger.lastTs = e.timeStamp || 0;
+  }
+  if (windPhase === 'gust'){
+    /* 突風の間は指を置くだけ。ドラッグで引かれたり向きが変わったりしない */
+    dragLast = { x: e.clientX, y: e.clientY };
+    dragStart = { x: e.clientX, y: e.clientY };
+    return;
+  }
   var totalDx = e.clientX - dragStart.x, totalDy = e.clientY - dragStart.y;
   if (Math.hypot(totalDx, totalDy) > 14){
     /* ドラッグ方向が引く向き */
@@ -874,7 +1081,10 @@ cv.addEventListener('pointermove', function(e){
   }
   dragLast = { x: e.clientX, y: e.clientY };
 });
-function endDrag(e){ if (e.pointerId === dragId){ dragId = null; dragLast = null; } }
+function endDrag(e){
+  if (e.pointerId === dragId){ dragId = null; dragLast = null; }
+  if (finger && finger.id === e.pointerId) finger = null;
+}
 cv.addEventListener('pointerup', endDrag);
 cv.addEventListener('pointercancel', endDrag);
 document.addEventListener('touchmove', function(e){ e.preventDefault(); }, { passive: false });
@@ -964,6 +1174,7 @@ function frame(ts){
   drawBackground(dt);
   drawHint();
   drawRadish();
+  drawWindLeaves(dt);
   drawParticles(dt);
   requestAnimationFrame(frame);
 }
@@ -982,6 +1193,19 @@ window.__daikon = {
   get groundContact(){ return groundContact; },
   get nearGround(){ return nearGround; },
   get softenCount(){ return softenCount; }, get waterCount(){ return waterCount; },
+  get windPhase(){ return windPhase; }, get windDir(){ return windDir; },
+  get windTimer(){ return windTimer; }, get windStrength(){ return windStrength; },
+  get windHolding(){ return windHolding; },
+  get fingerSpeed(){ return finger ? finger.speed : null; },
+  get fingerDist(){ return fingerDistToRadish(); },
+  triggerWind: function(dir){ startWindWarn(dir); },
+  setFinger: function(x, y, speed){
+    finger = { id: 999, x: x, y: y, speed: speed || 0, lastTs: 0 };
+    dragId = 999; dragLast = { x: x, y: y }; dragStart = { x: x, y: y };
+  },
+  clearFinger: function(){ finger = null; dragId = null; dragLast = null; },
+  setStress: function(v){ stress = clamp(v, 0, maxStressFor(waterUses)); },
+  setPulled: function(v){ pulled = Math.max(0, v); },
   newGame: newGame,
   setPullAngle: function(a){ pullAngle = clamp(a, -70, 70); syncAngleUI(); },
   setPhi: function(a){ phi = ((a % 360) + 360) % 360; },
