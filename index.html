@@ -1,0 +1,883 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>大根抜きゲーム</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { width:100%; height:100%; overflow:hidden; overscroll-behavior:none; background:#87ceeb;
+    font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif; touch-action:none;
+    -webkit-user-select:none; user-select:none; }
+  #cv { position:fixed; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+
+  /* ---------- HUD ---------- */
+  #hud { position:fixed; top:0; left:0; right:0; padding:calc(env(safe-area-inset-top) + 8px) 10px 6px;
+    display:flex; align-items:flex-start; gap:8px; pointer-events:none; z-index:5; }
+  .hudBox { background:rgba(255,255,255,.82); border-radius:14px; padding:6px 12px; color:#4a3520;
+    box-shadow:0 2px 8px rgba(60,40,10,.25); }
+  #lenBox { min-width:118px; }
+  #lenVal { font-size:26px; font-weight:800; line-height:1.05; }
+  #lenVal small { font-size:14px; font-weight:700; }
+  #bestVal { font-size:12px; font-weight:700; color:#8a6a3b; }
+  #stressBox { flex:1; }
+  #stressLabel { font-size:12px; font-weight:800; display:flex; justify-content:space-between; color:#6b4a22; }
+  #stressBar { height:14px; background:rgba(90,60,30,.18); border-radius:8px; overflow:hidden; margin-top:3px;
+    border:1px solid rgba(90,60,30,.35); }
+  #stressFill { height:100%; width:0%; border-radius:8px; background:linear-gradient(90deg,#57b84a,#a8d94e);
+    transition:width .08s linear; }
+  #gearBtn { pointer-events:auto; width:44px; height:44px; border:none; border-radius:14px; font-size:22px;
+    background:rgba(255,255,255,.85); box-shadow:0 2px 8px rgba(60,40,10,.25); cursor:pointer; }
+  #warn { position:fixed; top:calc(env(safe-area-inset-top) + 86px); left:50%; transform:translateX(-50%);
+    background:rgba(200,40,30,.92); color:#fff; font-weight:800; font-size:15px; padding:6px 16px;
+    border-radius:999px; z-index:6; display:none; white-space:nowrap; box-shadow:0 2px 10px rgba(0,0,0,.3); }
+  #toast { position:fixed; top:32%; left:50%; transform:translate(-50%,-50%); background:rgba(255,255,255,.92);
+    color:#4a6b1e; font-weight:800; font-size:18px; padding:10px 20px; border-radius:16px; z-index:6;
+    opacity:0; pointer-events:none; transition:opacity .25s; white-space:nowrap;
+    box-shadow:0 4px 16px rgba(60,40,10,.3); }
+
+  /* ---------- 操作ドック ---------- */
+  #dock { position:fixed; left:0; right:0; bottom:0; z-index:5;
+    padding:8px 10px calc(env(safe-area-inset-bottom) + 8px);
+    background:rgba(62,40,18,.52); backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px);
+    border-top:2px solid rgba(255,255,255,.25); }
+  .dockRow { display:flex; align-items:center; gap:8px; margin-bottom:7px; }
+  .dockRow:last-child { margin-bottom:0; }
+  button.ctl { border:none; border-radius:14px; font-family:inherit; font-weight:800; cursor:pointer;
+    color:#4a3520; background:linear-gradient(180deg,#fff8ea,#ffe9c4);
+    box-shadow:0 3px 0 #c9a35f, 0 4px 8px rgba(0,0,0,.25); touch-action:none; }
+  button.ctl:active, button.ctl.held { transform:translateY(2px); box-shadow:0 1px 0 #c9a35f; background:linear-gradient(180deg,#ffe9c4,#ffd98f); }
+  button.ctl:disabled { opacity:.45; filter:grayscale(.6); }
+  #rotL,#rotR { width:56px; height:52px; font-size:24px; }
+  #pullBtn { flex:1; height:52px; font-size:20px; color:#fff;
+    background:linear-gradient(180deg,#7ed957,#4caf2e); box-shadow:0 3px 0 #2e7d1c, 0 4px 8px rgba(0,0,0,.25); }
+  #pullBtn:active,#pullBtn.held { background:linear-gradient(180deg,#5fc93e,#3d9c22); box-shadow:0 1px 0 #2e7d1c; }
+  .angBtn { width:48px; height:40px; font-size:18px; }
+  #angleWrap { flex:1; display:flex; align-items:center; gap:6px; background:rgba(255,255,255,.85);
+    border-radius:14px; padding:4px 10px; height:40px; }
+  #angleWrap .lab { font-size:12px; font-weight:800; color:#6b4a22; white-space:nowrap; }
+  #angleSlider { flex:1; accent-color:#4caf2e; height:28px; }
+  #angleVal { font-size:14px; font-weight:800; color:#4a3520; min-width:52px; text-align:right; }
+  .itemBtn { flex:1; height:46px; font-size:15px; display:flex; align-items:center; justify-content:center; gap:6px; }
+  .itemBtn .cnt { background:#4caf2e; color:#fff; border-radius:999px; padding:1px 9px; font-size:13px; }
+  .itemBtn.active { background:linear-gradient(180deg,#bfe8ff,#8fd0f5); box-shadow:0 3px 0 #4a90b8; }
+
+  /* ---------- オーバーレイ ---------- */
+  .overlay { position:fixed; inset:0; z-index:10; display:flex; align-items:center; justify-content:center;
+    background:rgba(30,50,20,.45); padding:16px; }
+  .panel { background:linear-gradient(180deg,#fffdf4,#fff3d9); border-radius:24px; padding:22px 20px;
+    max-width:400px; width:100%; max-height:92dvh; overflow-y:auto; text-align:center; color:#4a3520;
+    box-shadow:0 10px 40px rgba(0,0,0,.4); border:3px solid #e8c87a; }
+  .panel h1 { font-size:30px; margin-bottom:4px; }
+  .panel h2 { font-size:26px; margin-bottom:6px; }
+  .panel .sub { font-size:14px; color:#8a6a3b; font-weight:700; margin-bottom:12px; }
+  .howto { text-align:left; font-size:14.5px; line-height:1.65; background:rgba(255,255,255,.7);
+    border-radius:14px; padding:12px 14px; margin-bottom:14px; }
+  .howto b { color:#2e7d1c; }
+  .bigBtn { width:100%; height:58px; font-size:22px; border:none; border-radius:16px; cursor:pointer;
+    font-family:inherit; font-weight:800; color:#fff;
+    background:linear-gradient(180deg,#7ed957,#4caf2e); box-shadow:0 4px 0 #2e7d1c; }
+  .bigBtn:active { transform:translateY(3px); box-shadow:0 1px 0 #2e7d1c; }
+  .volRow { display:flex; align-items:center; gap:8px; margin:8px 2px; font-size:14px; font-weight:800; color:#6b4a22; }
+  .volRow .lab { width:86px; text-align:left; white-space:nowrap; }
+  .volRow input[type=range] { flex:1; accent-color:#4caf2e; height:28px; }
+  .volRow .num { width:22px; text-align:right; }
+  #resultText { font-size:17px; line-height:1.7; margin-bottom:14px; font-weight:700; }
+  #resultText .big { font-size:34px; font-weight:800; color:#2e7d1c; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div id="hud">
+  <div class="hudBox" id="lenBox">
+    <div id="lenVal">0<small> cm</small></div>
+    <div id="bestVal">ベスト 0cm</div>
+  </div>
+  <div class="hudBox" id="stressBox">
+    <div id="stressLabel"><span>大根への負担</span><span id="stressState">らくらく</span></div>
+    <div id="stressBar"><div id="stressFill"></div></div>
+  </div>
+  <button id="gearBtn" aria-label="設定">⚙️</button>
+</div>
+<div id="warn">⚠️ 地面に当たってる！回転して</div>
+<div id="toast"></div>
+
+<div id="dock">
+  <div class="dockRow">
+    <button class="ctl" id="rotL" aria-label="左に回転">↺</button>
+    <button class="ctl" id="pullBtn">⬆ 引っ張る（長押し）</button>
+    <button class="ctl" id="rotR" aria-label="右に回転">↻</button>
+  </div>
+  <div class="dockRow">
+    <button class="ctl angBtn" id="angleL">◀</button>
+    <div id="angleWrap">
+      <span class="lab">引く向き</span>
+      <input type="range" id="angleSlider" min="-70" max="70" step="1" value="0">
+      <span id="angleVal">まっすぐ</span>
+    </div>
+    <button class="ctl angBtn" id="angleR">▶</button>
+  </div>
+  <div class="dockRow">
+    <button class="ctl itemBtn" id="softenBtn">🪏 土をやわらかく <span class="cnt" id="softenCnt">3</span></button>
+    <button class="ctl itemBtn" id="waterBtn">💧 水をあげる <span class="cnt" id="waterCnt">3</span></button>
+  </div>
+</div>
+
+<div class="overlay" id="startOverlay">
+  <div class="panel">
+    <h1>🥕 大根抜きゲーム</h1>
+    <div class="sub">どれだけ長い大根を抜けるかな？</div>
+    <div class="howto">
+      ・大根は土の中で<b>曲がって</b>います。曲がりに合わせて<b>引く向き</b>を変えないと、負担がたまって<b>折れて</b>しまいます。<br>
+      ・土の<b>ふくらみ・ひび割れ</b>と、負担ゲージ・きしむ音がヒントです。<br>
+      ・操作は<b>ドラッグで引く</b>か、向きを決めて<b>「引っ張る」長押し</b>。少しずつ引いて様子を見よう。<br>
+      ・抜けた部分が地面に着きそうなら<b>↺↻で回転</b>。<br>
+      ・<b>🪏土をやわらかく</b>＝しばらく負担がたまりにくい。<b>💧水</b>＝大根が太くなって折れにくくなる。50cm抜くごとに各+1回。
+    </div>
+    <div class="volRow"><span class="lab">🎵 BGM</span><input type="range" class="bgmRange" min="0" max="10" step="1"><span class="num bgmNum">5</span></div>
+    <div class="volRow"><span class="lab">🔊 効果音</span><input type="range" class="seRange" min="0" max="10" step="1"><span class="num seNum">5</span></div>
+    <button class="bigBtn" id="startBtn">スタート！</button>
+  </div>
+</div>
+
+<div class="overlay hidden" id="resultOverlay">
+  <div class="panel">
+    <h2 id="resultTitle">収穫成功！</h2>
+    <div id="resultText"></div>
+    <button class="bigBtn" id="retryBtn">もう1本抜く</button>
+  </div>
+</div>
+
+<div class="overlay hidden" id="settingsOverlay">
+  <div class="panel">
+    <h2>⚙️ 設定</h2>
+    <div class="volRow"><span class="lab">🎵 BGM</span><input type="range" class="bgmRange" min="0" max="10" step="1"><span class="num bgmNum">5</span></div>
+    <div class="volRow"><span class="lab">🔊 効果音</span><input type="range" class="seRange" min="0" max="10" step="1"><span class="num seNum">5</span></div>
+    <button class="bigBtn" id="closeSettings">とじる</button>
+  </div>
+</div>
+
+<script>
+"use strict";
+/*CORE-BEGIN*/
+/* ===== 純粋なゲームロジック（テスト可能な部分） ===== */
+function clamp(v, lo, hi){ return v < lo ? lo : (v > hi ? hi : v); }
+function lerp(a, b, t){ return a + (b - a) * t; }
+
+/* 大根の曲がり: 15cmごとの「理想の引く角度(度, +が右)」の列を作る */
+function makeCurve(totalLen, rand){
+  rand = rand || Math.random;
+  var pts = [], a = (rand() * 16 - 8), step = 15;
+  var n = Math.ceil(totalLen / step) + 2;
+  for (var i = 0; i < n; i++){
+    pts.push(a);
+    a = a * 0.96 + (rand() * 42 - 21);      /* 少しずつ曲がる。急激すぎない */
+    a = clamp(a, -55, 55);
+  }
+  return { step: step, pts: pts };
+}
+function idealAngleAt(curve, pulledCm){
+  var f = Math.max(0, pulledCm) / curve.step;
+  var i = Math.floor(f), t = f - i;
+  var a = curve.pts[Math.min(i, curve.pts.length - 1)];
+  var b = curve.pts[Math.min(i + 1, curve.pts.length - 1)];
+  var s = (1 - Math.cos(t * Math.PI)) / 2;  /* なめらかに補間 */
+  return lerp(a, b, s);
+}
+/* 負担の増減(1秒あたり)。diff=理想とのズレ(度) */
+var TOLERANCE_DEG = 10;
+function stressRate(diffDeg, opts){
+  opts = opts || {};
+  var rate;
+  if (diffDeg <= TOLERANCE_DEG){
+    rate = -12;                              /* 合っていれば回復 */
+  } else {
+    rate = (diffDeg - TOLERANCE_DEG) * 0.9; /* ズレるほど速くたまる */
+  }
+  if (opts.softened && rate > 0) rate *= 0.4;
+  if (opts.groundContact) rate += 18;        /* 地面に当てたまま引くと負担増 */
+  return rate;
+}
+function maxStressFor(waterUses){ return 100 + waterUses * 20; }
+/*CORE-END*/
+
+/* ================= 状態 ================= */
+var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+var W = 0, H = 0, DPR = 1, groundY = 0;
+var state = 'ready'; /* ready / playing / broken / harvested */
+var totalLen = 150, pulled = 0, curve = makeCurve(totalLen);
+var pullAngle = 0;          /* -70..70 度 */
+var rotAngle = 0;           /* -85..85 度 */
+var stress = 0, waterUses = 0, softenLeft = 0; /* softenLeft: 残り秒 */
+var softenCount = 3, waterCount = 3, milestone = 0;
+var pullHeld = false, dragSpeed = 0, pendingDrag = 0, angleKeyDir = 0, rotKeyDir = 0;
+var groundContact = false, nearGround = false, lastDiff = 0, pullingNow = false;
+var breakAnim = 0, harvestAnim = 0, resultShown = false;
+var particles = [], clouds = [], birds = [], grassBlades = [], flowers = [], soilSpecks = [];
+var best = parseInt(localStorage.getItem('daikon_best') || '0', 10) || 0;
+var bgmVol = clamp(parseInt(localStorage.getItem('daikon_bgm_vol') || '5', 10), 0, 10);
+var seVol  = clamp(parseInt(localStorage.getItem('daikon_se_vol')  || '5', 10), 0, 10);
+if (isNaN(bgmVol)) bgmVol = 5;
+if (isNaN(seVol)) seVol = 5;
+var timeNow = 0;
+
+function $(id){ return document.getElementById(id); }
+
+/* ================= 背景の種まき ================= */
+function seedBackground(){
+  clouds = []; birds = []; grassBlades = []; flowers = []; soilSpecks = [];
+  for (var i = 0; i < 7; i++) clouds.push({ x: Math.random(), y: 0.04 + Math.random() * 0.24,
+    s: 0.6 + Math.random() * 0.9, v: 0.004 + Math.random() * 0.008 });
+  for (var j = 0; j < 3; j++) birds.push({ x: Math.random(), y: 0.10 + Math.random() * 0.18,
+    v: 0.02 + Math.random() * 0.015, ph: Math.random() * 6.28 });
+  for (var k = 0; k < 90; k++) grassBlades.push({ x: Math.random(), h: 8 + Math.random() * 14, ph: Math.random() * 6.28 });
+  var cols = ['#ff8fb2', '#ffd54f', '#ffffff', '#c39bd3', '#ff9e6b'];
+  for (var m = 0; m < 26; m++) flowers.push({ x: Math.random(), y: Math.random(), c: cols[m % cols.length], ph: Math.random() * 6.28 });
+  for (var n = 0; n < 140; n++) soilSpecks.push({ x: Math.random(), y: Math.random(), r: 1 + Math.random() * 3.2, dark: Math.random() < 0.6 });
+}
+seedBackground();
+
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  groundY = H * 2 / 3;
+}
+window.addEventListener('resize', resize);
+resize();
+
+function pxPerCm(){ return clamp((groundY - 110) / 255, 1.1, 2.3); }
+function exitPoint(){ return { x: W / 2, y: groundY }; }
+
+/* 抜けた部分の形（点列）。s=0が土の出口、s=1が葉っぱ側 */
+function radishPoints(){
+  var ex = exitPoint();
+  var theta = (pullAngle * 0.45 + rotAngle) * Math.PI / 180;
+  if (state === 'broken') theta += breakAnim * 1.15; /* 折れて倒れる */
+  var lenPx = 16 + pulled * pxPerCm();
+  var dirX = Math.sin(theta), dirY = -Math.cos(theta);
+  var tipX = ex.x + dirX * lenPx, tipY = ex.y + dirY * lenPx;
+  if (state === 'broken') tipY += breakAnim * breakAnim * 60;
+  var bend = Math.sin(pulled * 0.045) * 12 + rotAngle * 0.12;
+  var cxp = ex.x + dirX * lenPx * 0.5 + Math.cos(theta) * bend;
+  var cyp = ex.y + dirY * lenPx * 0.5 + Math.sin(theta) * bend;
+  var pts = [];
+  for (var i = 0; i <= 24; i++){
+    var t = i / 24, u = 1 - t;
+    pts.push({ x: u*u*ex.x + 2*u*t*cxp + t*t*tipX,
+               y: u*u*ex.y + 2*u*t*cyp + t*t*tipY, t: t });
+  }
+  return { pts: pts, theta: theta, lenPx: lenPx, tip: pts[pts.length - 1] };
+}
+function checkGround(){
+  var r = radishPoints();
+  groundContact = false; nearGround = false;
+  if (pulled < 25) return;
+  for (var i = 0; i < r.pts.length; i++){
+    var p = r.pts[i];
+    if (p.t < 0.18) continue;
+    if (p.y > groundY - 3) groundContact = true;
+    if (p.y > groundY - 46) nearGround = true;
+  }
+}
+
+/* ================= 音 ================= */
+var AC = null, bgmGain = null, seGain = null, creakOsc = null, creakGain = null, bgmTimer = null, bgmStep = 0;
+function initAudio(){
+  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  var Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  AC = new Ctx();
+  bgmGain = AC.createGain(); bgmGain.gain.value = bgmVol / 10 * 0.16; bgmGain.connect(AC.destination);
+  seGain = AC.createGain(); seGain.gain.value = seVol / 10 * 0.9; seGain.connect(AC.destination);
+  /* きしみ音（引いている間だけ鳴らす） */
+  creakOsc = AC.createOscillator(); creakOsc.type = 'sawtooth'; creakOsc.frequency.value = 110;
+  var cf = AC.createBiquadFilter(); cf.type = 'bandpass'; cf.frequency.value = 700; cf.Q.value = 6;
+  creakGain = AC.createGain(); creakGain.gain.value = 0;
+  creakOsc.connect(cf); cf.connect(creakGain); creakGain.connect(seGain);
+  creakOsc.start();
+  startBgm();
+}
+var MELODY = [523,587,659,784, 659,587,523,587, 440,523,587,659, 587,523,440,0,
+              523,587,659,880, 784,659,587,659, 523,587,440,392, 440,0,523,0];
+var BASS = [131, 175, 196, 131];
+function startBgm(){
+  if (!AC || bgmTimer) return;
+  bgmTimer = setInterval(function(){
+    if (!AC || bgmVol === 0) { bgmStep++; return; }
+    var t = AC.currentTime + 0.03;
+    var note = MELODY[bgmStep % MELODY.length];
+    if (note){
+      var o = AC.createOscillator(), g = AC.createGain();
+      o.type = 'triangle'; o.frequency.value = note;
+      g.gain.setValueAtTime(0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+      o.connect(g); g.connect(bgmGain); o.start(t); o.stop(t + 0.36);
+    }
+    if (bgmStep % 8 === 0){
+      var b = AC.createOscillator(), bg = AC.createGain();
+      b.type = 'sine'; b.frequency.value = BASS[(bgmStep / 8) % BASS.length | 0];
+      bg.gain.setValueAtTime(0.55, t); bg.gain.exponentialRampToValueAtTime(0.001, t + 1.5);
+      b.connect(bg); bg.connect(bgmGain); b.start(t); b.stop(t + 1.55);
+    }
+    bgmStep++;
+  }, 215);
+}
+function tone(freq, dur, type, vol, slideTo){
+  if (!AC || seVol === 0) return;
+  var t = AC.currentTime;
+  var o = AC.createOscillator(), g = AC.createGain();
+  o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+  g.gain.setValueAtTime(vol || 0.25, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(seGain); o.start(t); o.stop(t + dur + 0.02);
+}
+function noiseBurst(dur, vol, filterFreq, type){
+  if (!AC || seVol === 0) return;
+  var t = AC.currentTime, len = Math.max(1, AC.sampleRate * dur | 0);
+  var buf = AC.createBuffer(1, len, AC.sampleRate), d = buf.getChannelData(0);
+  for (var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  var src = AC.createBufferSource(); src.buffer = buf;
+  var f = AC.createBiquadFilter(); f.type = type || 'lowpass'; f.frequency.value = filterFreq || 600;
+  var g = AC.createGain(); g.gain.value = vol || 0.3;
+  src.connect(f); f.connect(g); g.connect(seGain); src.start(t);
+}
+var sfx = {
+  click: function(){ tone(880, 0.07, 'triangle', 0.18); },
+  soil: function(){ noiseBurst(0.12, 0.10, 420); },
+  soften: function(){ noiseBurst(0.4, 0.3, 300); tone(180, 0.35, 'sine', 0.25, 90); },
+  water: function(){ noiseBurst(0.55, 0.22, 1600, 'bandpass'); tone(700, 0.4, 'sine', 0.10, 1300); },
+  item: function(){ [784, 988, 1175].forEach(function(f, i){ setTimeout(function(){ tone(f, 0.16, 'triangle', 0.2); }, i * 70); }); },
+  breakIt: function(){ noiseBurst(0.22, 0.55, 2400, 'highpass'); tone(320, 0.4, 'sawtooth', 0.22, 70); },
+  harvest: function(){ [523,659,784,1047,1319].forEach(function(f, i){ setTimeout(function(){ tone(f, 0.34, 'triangle', 0.26); }, i * 110); }); },
+  milestone: function(){ tone(1047, 0.14, 'triangle', 0.2); setTimeout(function(){ tone(1319, 0.2, 'triangle', 0.2); }, 90); }
+};
+
+/* ================= 描画 ================= */
+function drawCloud(x, y, s){
+  ctx.fillStyle = 'rgba(255,255,255,.92)';
+  ctx.beginPath();
+  ctx.ellipse(x, y, 42 * s, 17 * s, 0, 0, 6.29);
+  ctx.ellipse(x - 30 * s, y + 5 * s, 28 * s, 13 * s, 0, 0, 6.29);
+  ctx.ellipse(x + 32 * s, y + 5 * s, 30 * s, 14 * s, 0, 0, 6.29);
+  ctx.ellipse(x + 2 * s, y - 11 * s, 27 * s, 15 * s, 0, 0, 6.29);
+  ctx.fill();
+}
+function drawTree(x, y, s){
+  ctx.fillStyle = '#7a5230';
+  ctx.fillRect(x - 4 * s, y - 34 * s, 8 * s, 34 * s);
+  ctx.fillStyle = '#3e8e3a';
+  [[0,-58,26],[-20,-42,19],[20,-42,19],[0,-38,22]].forEach(function(c){
+    ctx.beginPath(); ctx.arc(x + c[0] * s, y + c[1] * s, c[2] * s, 0, 6.29); ctx.fill();
+  });
+  ctx.fillStyle = 'rgba(255,255,255,.18)';
+  ctx.beginPath(); ctx.arc(x - 8 * s, y - 62 * s, 12 * s, 0, 6.29); ctx.fill();
+}
+function drawBackground(dt){
+  /* 空 */
+  var sky = ctx.createLinearGradient(0, 0, 0, groundY);
+  sky.addColorStop(0, '#5db9f0'); sky.addColorStop(0.6, '#a5ddf7'); sky.addColorStop(1, '#e3f6e9');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, groundY + 2);
+  /* 太陽 */
+  var sx = W - 62, sy = 128 + (H > 700 ? 30 : 0);
+  ctx.save(); ctx.translate(sx, sy);
+  ctx.strokeStyle = 'rgba(255,190,40,.75)'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  for (var i = 0; i < 12; i++){
+    var a = timeNow * 0.12 + i * Math.PI / 6;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * 40, Math.sin(a) * 40);
+    ctx.lineTo(Math.cos(a) * (52 + Math.sin(timeNow * 2 + i) * 4), Math.sin(a) * (52 + Math.sin(timeNow * 2 + i) * 4));
+    ctx.stroke();
+  }
+  var sg = ctx.createRadialGradient(-8, -8, 4, 0, 0, 36);
+  sg.addColorStop(0, '#fff6b8'); sg.addColorStop(1, '#ffc92e');
+  ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(0, 0, 34, 0, 6.29); ctx.fill();
+  ctx.restore();
+  /* 雲（常時流れる） */
+  clouds.forEach(function(c){
+    c.x += c.v * dt; if (c.x > 1.25) c.x = -0.25;
+    drawCloud(c.x * W, c.y * H + 40, c.s * clamp(W / 420, 0.7, 1.15));
+  });
+  /* 鳥 */
+  ctx.strokeStyle = 'rgba(50,70,90,.8)'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+  birds.forEach(function(b){
+    b.x += b.v * dt; if (b.x > 1.1) { b.x = -0.1; b.y = 0.08 + Math.random() * 0.2; }
+    var bx = b.x * W, by = b.y * H + Math.sin(timeNow * 1.3 + b.ph) * 6;
+    var flap = Math.sin(timeNow * 9 + b.ph) * 5;
+    ctx.beginPath();
+    ctx.moveTo(bx - 11, by - flap); ctx.quadraticCurveTo(bx - 4, by + 3, bx, by);
+    ctx.quadraticCurveTo(bx + 4, by + 3, bx + 11, by - flap);
+    ctx.stroke();
+  });
+  /* 遠くの山と丘 */
+  ctx.fillStyle = '#8fc7a8';
+  ctx.beginPath(); ctx.moveTo(0, groundY);
+  ctx.quadraticCurveTo(W * 0.16, groundY - H * 0.20, W * 0.34, groundY - H * 0.07);
+  ctx.quadraticCurveTo(W * 0.52, groundY - H * 0.24, W * 0.72, groundY - H * 0.08);
+  ctx.quadraticCurveTo(W * 0.88, groundY - H * 0.17, W, groundY - H * 0.05);
+  ctx.lineTo(W, groundY); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#6fbf63';
+  ctx.beginPath(); ctx.moveTo(0, groundY);
+  ctx.quadraticCurveTo(W * 0.25, groundY - H * 0.085, W * 0.55, groundY - H * 0.03);
+  ctx.quadraticCurveTo(W * 0.82, groundY - H * 0.09, W, groundY - H * 0.025);
+  ctx.lineTo(W, groundY); ctx.closePath(); ctx.fill();
+  drawTree(W * 0.10, groundY - 4, clamp(W / 420, 0.75, 1.1));
+  drawTree(W * 0.90, groundY - 2, clamp(W / 420, 0.65, 0.95));
+  drawTree(W * 0.78, groundY - 8, clamp(W / 420, 0.5, 0.75));
+  /* 草花 */
+  flowers.forEach(function(f){
+    var fx = f.x * W, fy = groundY - 3 - f.y * 16;
+    var sway = Math.sin(timeNow * 2 + f.ph) * 2;
+    ctx.strokeStyle = '#3e8e3a'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(fx, groundY); ctx.quadraticCurveTo(fx + sway, fy + 6, fx + sway * 1.6, fy); ctx.stroke();
+    ctx.fillStyle = f.c;
+    for (var p = 0; p < 5; p++){
+      var pa = p * 6.283 / 5 + f.ph;
+      ctx.beginPath(); ctx.arc(fx + sway * 1.6 + Math.cos(pa) * 3.4, fy + Math.sin(pa) * 3.4, 2.8, 0, 6.29); ctx.fill();
+    }
+    ctx.fillStyle = '#ffcf3f';
+    ctx.beginPath(); ctx.arc(fx + sway * 1.6, fy, 2.2, 0, 6.29); ctx.fill();
+  });
+  /* 土（下1/3）。やわらかくすると色が明るくなる */
+  var soft = softenLeft > 0 ? clamp(softenLeft / 2, 0, 1) : 0;
+  var soil = ctx.createLinearGradient(0, groundY, 0, H);
+  soil.addColorStop(0, soft ? '#a97a4c' : '#8a5f36');
+  soil.addColorStop(0.25, soft ? '#96683e' : '#75502c');
+  soil.addColorStop(1, soft ? '#7d5633' : '#5b3d20');
+  ctx.fillStyle = soil; ctx.fillRect(0, groundY, W, H - groundY);
+  soilSpecks.forEach(function(s){
+    ctx.fillStyle = s.dark ? 'rgba(40,24,10,.35)' : 'rgba(255,225,180,.28)';
+    ctx.beginPath(); ctx.ellipse(s.x * W, groundY + 8 + s.y * (H - groundY - 14), s.r * 1.6, s.r, 0, 0, 6.29); ctx.fill();
+  });
+  /* 地面の草の縁（揺れる） */
+  ctx.fillStyle = '#57b84a'; ctx.fillRect(0, groundY - 5, W, 8);
+  ctx.strokeStyle = '#3e9c34'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  grassBlades.forEach(function(g){
+    var gx = g.x * W, sway = Math.sin(timeNow * 2.4 + g.ph) * 3;
+    ctx.beginPath(); ctx.moveTo(gx, groundY - 3);
+    ctx.quadraticCurveTo(gx + sway * 0.5, groundY - g.h * 0.6, gx + sway, groundY - g.h);
+    ctx.stroke();
+  });
+}
+function drawHint(){
+  if (state !== 'playing' && state !== 'ready') return;
+  var ideal = idealAngleAt(curve, pulled);
+  var ex = exitPoint();
+  var off = Math.sin(ideal * Math.PI / 180) * 52;
+  /* 土のふくらみ（曲がりの向きにずれる） */
+  ctx.fillStyle = 'rgba(120,82,44,.9)';
+  ctx.beginPath(); ctx.ellipse(ex.x + off * 0.55, groundY + 3, 46, 13, 0, Math.PI, 6.29); ctx.fill();
+  ctx.fillStyle = 'rgba(150,105,58,.9)';
+  ctx.beginPath(); ctx.ellipse(ex.x + off * 0.55, groundY + 1, 34, 10, 0, Math.PI, 6.29); ctx.fill();
+  /* ひび割れ（向き側に伸びる） */
+  var dir = ideal === 0 ? 1 : Math.sign(ideal);
+  var crackLen = 14 + Math.abs(ideal) * 1.15;
+  ctx.strokeStyle = 'rgba(50,32,14,.75)'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  for (var i = 0; i < 3; i++){
+    var yy = groundY + 5 + i * 6, xx = ex.x + dir * (10 + i * 4);
+    ctx.beginPath(); ctx.moveTo(xx, yy);
+    ctx.lineTo(xx + dir * crackLen * 0.55, yy + 3 + (i % 2) * 3);
+    ctx.lineTo(xx + dir * crackLen, yy + 1 + i * 2);
+    ctx.stroke();
+  }
+  /* 穴 */
+  ctx.fillStyle = '#3d2812';
+  ctx.beginPath(); ctx.ellipse(ex.x, groundY + 2, 17 + waterUses * 1.6, 6.5, 0, 0, 6.29); ctx.fill();
+}
+function drawRadish(){
+  var r = radishPoints(), pts = r.pts;
+  var shake = (state === 'playing' && pullingNow && lastDiff > TOLERANCE_DEG)
+    ? Math.min(3.2, (lastDiff - TOLERANCE_DEG) * 0.07) : 0;
+  var shX = shake ? (Math.random() - 0.5) * 2 * shake : 0;
+  var thick = 13.5 + waterUses * 2.4;                 /* 水で太くなる */
+  var frac = clamp(pulled / Math.max(1, totalLen), 0, 1);
+  function halfW(t){ /* t=0 出口側（細い）→ t=1 葉側（太い） */
+    var base = lerp(thick * (1 - frac * 0.55), thick, Math.pow(t, 0.8));
+    if (state === 'harvested' && t < 0.06) base *= (t / 0.06) * 0.7 + 0.05; /* 先っぽ */
+    return base;
+  }
+  var left = [], right = [];
+  for (var i = 0; i < pts.length; i++){
+    var p = pts[i];
+    var q = pts[Math.min(i + 1, pts.length - 1)], o = pts[Math.max(i - 1, 0)];
+    var dx = q.x - o.x, dy = q.y - o.y, m = Math.hypot(dx, dy) || 1;
+    var nx = -dy / m, ny = dx / m, w = halfW(p.t);
+    left.push({ x: p.x + nx * w + shX, y: p.y + ny * w });
+    right.push({ x: p.x - nx * w + shX, y: p.y - ny * w });
+  }
+  var grad = ctx.createLinearGradient(pts[0].x - thick, 0, pts[0].x + thick, 0);
+  grad.addColorStop(0, '#e9e4d2'); grad.addColorStop(0.35, '#ffffff');
+  grad.addColorStop(0.75, '#fdfbf2'); grad.addColorStop(1, '#d8d2ba');
+  ctx.beginPath();
+  ctx.moveTo(left[0].x, left[0].y);
+  left.forEach(function(p){ ctx.lineTo(p.x, p.y); });
+  for (var j = right.length - 1; j >= 0; j--) ctx.lineTo(right[j].x, right[j].y);
+  ctx.closePath();
+  ctx.fillStyle = grad; ctx.fill();
+  ctx.strokeStyle = 'rgba(160,150,120,.55)'; ctx.lineWidth = 1.6; ctx.stroke();
+  /* 上部のうっすら緑 + 横じま */
+  ctx.save(); ctx.clip();
+  ctx.fillStyle = 'rgba(140,200,110,.4)';
+  ctx.beginPath(); ctx.ellipse(r.tip.x + shX, r.tip.y, thick * 1.15, thick * 1.5, r.theta, 0, 6.29); ctx.fill();
+  ctx.strokeStyle = 'rgba(180,170,145,.5)'; ctx.lineWidth = 1.4;
+  for (var k = 3; k < pts.length - 2; k += 3){
+    ctx.beginPath(); ctx.moveTo(left[k].x, left[k].y);
+    ctx.quadraticCurveTo(pts[k].x + shX, pts[k].y + 3, right[k].x, right[k].y); ctx.stroke();
+  }
+  /* 負担が高いと赤み */
+  var sr = stress / maxStressFor(waterUses);
+  if (sr > 0.55 && state === 'playing'){
+    ctx.fillStyle = 'rgba(230,70,50,' + ((sr - 0.55) * 0.35) + ')';
+    ctx.fillRect(0, 0, W, H);
+  }
+  ctx.restore();
+  if (state === 'broken'){
+    /* 折れた断面 */
+    ctx.fillStyle = '#f3ecd8';
+    ctx.beginPath(); ctx.ellipse(pts[0].x + shX, pts[0].y, thick * 0.62, thick * 0.3, r.theta, 0, 6.29); ctx.fill();
+    ctx.strokeStyle = 'rgba(160,150,120,.7)'; ctx.stroke();
+  }
+  /* 葉っぱ */
+  var tip = r.tip, sway = Math.sin(timeNow * 2.2) * 0.06;
+  ctx.save(); ctx.translate(tip.x + shX, tip.y); ctx.rotate(r.theta + sway);
+  var leafCols = ['#3e9c34', '#57b84a', '#2e7d1c', '#6fce5a', '#479e3a'];
+  for (var L = 0; L < 5; L++){
+    var la = (L - 2) * 0.42, llen = 44 + (L % 2) * 14 + waterUses * 2;
+    ctx.save(); ctx.rotate(la);
+    ctx.fillStyle = leafCols[L];
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(9, -llen * 0.5, 0, -llen);
+    ctx.quadraticCurveTo(-9, -llen * 0.5, 0, 0);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(30,90,25,.6)'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(0, -4); ctx.lineTo(0, -llen + 5); ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+  /* 引く向きの矢印（操作中だけ） */
+  if (state === 'playing' && (pullHeld || dragSpeed > 0.5)){
+    var a = pullAngle * Math.PI / 180;
+    var ax = tip.x + Math.sin(a) * 74, ay = tip.y - Math.cos(a) * 74;
+    ctx.strokeStyle = lastDiff <= TOLERANCE_DEG ? 'rgba(46,160,40,.9)' : 'rgba(230,120,40,.95)';
+    ctx.fillStyle = ctx.strokeStyle; ctx.lineWidth = 5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(tip.x + Math.sin(a) * 30, tip.y - Math.cos(a) * 30); ctx.lineTo(ax, ay); ctx.stroke();
+    ctx.save(); ctx.translate(ax, ay); ctx.rotate(a);
+    ctx.beginPath(); ctx.moveTo(0, -13); ctx.lineTo(9, 4); ctx.lineTo(-9, 4); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+}
+function spawnParticles(x, y, n, cols, spd, grav, size){
+  for (var i = 0; i < n; i++){
+    var a = Math.random() * 6.283, v = (0.3 + Math.random() * 0.7) * spd;
+    particles.push({ x: x, y: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - spd * 0.35,
+      life: 0.55 + Math.random() * 0.6, age: 0, grav: grav,
+      c: cols[(Math.random() * cols.length) | 0], s: size * (0.6 + Math.random() * 0.9) });
+  }
+}
+function drawParticles(dt){
+  particles = particles.filter(function(p){ return p.age < p.life; });
+  particles.forEach(function(p){
+    p.age += dt; p.vy += p.grav * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+    ctx.globalAlpha = clamp(1 - p.age / p.life, 0, 1);
+    ctx.fillStyle = p.c;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.s, 0, 6.29); ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+}
+
+/* ================= ゲーム進行 ================= */
+function newGame(){
+  totalLen = Math.round(90 + Math.random() * 150); /* 90〜240cm */
+  curve = makeCurve(totalLen);
+  pulled = 0; pullAngle = 0; rotAngle = 0; stress = 0;
+  waterUses = 0; softenLeft = 0; softenCount = 3; waterCount = 3; milestone = 0;
+  pullHeld = false; dragSpeed = 0; pendingDrag = 0; groundContact = false; nearGround = false;
+  breakAnim = 0; harvestAnim = 0; resultShown = false; particles = [];
+  state = 'playing';
+  syncAngleUI(); syncItems(); updateHUD();
+}
+function toast(msg){
+  var t = $('toast'); t.textContent = msg; t.style.opacity = '1';
+  clearTimeout(toast._tm);
+  toast._tm = setTimeout(function(){ t.style.opacity = '0'; }, 1500);
+}
+function finish(kind){
+  state = kind; pullHeld = false; dragSpeed = 0; pendingDrag = 0;
+  var ex = exitPoint();
+  if (kind === 'broken'){
+    sfx.breakIt();
+    spawnParticles(ex.x, groundY, 34, ['#8a5f36', '#5b3d20', '#c9a35f'], 190, 520, 4);
+  } else {
+    sfx.harvest();
+    spawnParticles(W / 2, groundY - 160, 70, ['#ff8fb2', '#ffd54f', '#7ed957', '#5db9f0', '#ffffff'], 260, 300, 4.5);
+  }
+  var len = Math.round(pulled);
+  var isBest = len > best;
+  if (isBest){ best = len; localStorage.setItem('daikon_best', String(best)); }
+  setTimeout(function(){
+    if (resultShown) return; resultShown = true;
+    var bonus = kind === 'harvested' ? 50 + Math.max(0, Math.round(maxStressFor(waterUses) - stress)) : 0;
+    $('resultTitle').textContent = kind === 'harvested' ? '🎉 収穫成功！' : '💔 折れちゃった…';
+    $('resultText').innerHTML =
+      (kind === 'harvested' ? '全部抜けた！すごい！<br>' : '土の中で折れてしまった。<br>') +
+      '<span class="big">' + len + ' cm</span>' +
+      (bonus ? '<br>収穫ボーナス +' + bonus + '点（合計 ' + (len + bonus) + '点）' : '') +
+      '<br>ベスト記録 ' + best + 'cm' + (isBest ? ' 🎊 新記録！' : '');
+    $('resultOverlay').classList.remove('hidden');
+    updateHUD();
+  }, kind === 'broken' ? 1000 : 900);
+}
+var soilSfxTimer = 0;
+function update(dt){
+  if (angleKeyDir && state === 'playing'){
+    pullAngle = clamp(pullAngle + angleKeyDir * 55 * dt, -70, 70); syncAngleUI();
+  }
+  if (rotKeyDir && state === 'playing'){
+    rotAngle = clamp(rotAngle + rotKeyDir * 70 * dt, -85, 85);
+  }
+  if (softenLeft > 0) softenLeft = Math.max(0, softenLeft - dt);
+  checkGround();
+  pullingNow = false;
+  if (state === 'playing'){
+    var speed = 0; /* cm/秒 */
+    if (pullHeld) speed = 12;
+    else if (pendingDrag > 0){
+      var consume = Math.min(pendingDrag, 17 * dt); /* ドラッグ分を上限速度で消費 */
+      pendingDrag -= consume;
+      speed = dt > 0 ? consume / dt : 0;
+    }
+    dragSpeed = speed;
+    var ideal = idealAngleAt(curve, pulled);
+    lastDiff = Math.abs(pullAngle - ideal);
+    if (speed > 0.1){
+      pullingNow = true;
+      pulled += speed * dt;
+      var rate = stressRate(lastDiff, { softened: softenLeft > 0, groundContact: groundContact });
+      stress += rate * dt * clamp(speed / 12, 0.45, 1.35);
+      soilSfxTimer -= dt;
+      if (soilSfxTimer <= 0){ sfx.soil(); soilSfxTimer = 0.22; }
+      var ex = exitPoint();
+      if (Math.random() < 0.65)
+        spawnParticles(ex.x + (Math.random() - 0.5) * 26, groundY - 2, 2, ['#8a5f36', '#6b4a26', '#a97a4c'], 90, 460, 3);
+      var ms = Math.floor(pulled / 50);
+      if (ms > milestone){
+        milestone = ms;
+        softenCount = Math.min(5, softenCount + 1);
+        waterCount = Math.min(5, waterCount + 1);
+        toast('🎁 50cm突破！アイテム各+1');
+        sfx.milestone(); syncItems();
+      }
+      if (pulled >= totalLen){ pulled = totalLen; stress = clamp(stress, 0, maxStressFor(waterUses)); finish('harvested'); }
+      else if (stress >= maxStressFor(waterUses)){ stress = maxStressFor(waterUses); finish('broken'); }
+    } else {
+      stress -= 5 * dt; /* 休むと少し回復 */
+    }
+    stress = clamp(stress, 0, maxStressFor(waterUses));
+  }
+  if (state === 'broken') breakAnim = Math.min(1, breakAnim + dt * 1.6);
+  if (state === 'harvested'){
+    harvestAnim += dt;
+    if (Math.random() < 0.25)
+      spawnParticles(W * (0.25 + Math.random() * 0.5), groundY - 200 - Math.random() * 80, 3,
+        ['#ff8fb2', '#ffd54f', '#7ed957', '#ffffff'], 120, 260, 4);
+  }
+  /* きしみ音 */
+  if (AC && creakGain){
+    var target = 0;
+    if (state === 'playing' && pullingNow && lastDiff > TOLERANCE_DEG && seVol > 0){
+      target = 0.015 + (stress / maxStressFor(waterUses)) * 0.06;
+      creakOsc.frequency.value = 95 + lastDiff * 2.6 + (stress / maxStressFor(waterUses)) * 130
+        + Math.sin(timeNow * 31) * 9;
+    }
+    creakGain.gain.setTargetAtTime(target, AC.currentTime, 0.05);
+  }
+  updateHUD();
+}
+function updateHUD(){
+  $('lenVal').innerHTML = Math.floor(pulled) + '<small> cm</small>';
+  $('bestVal').textContent = 'ベスト ' + best + 'cm';
+  var ratio = clamp(stress / maxStressFor(waterUses), 0, 1);
+  var fill = $('stressFill');
+  fill.style.width = (ratio * 100) + '%';
+  fill.style.background = ratio < 0.45 ? 'linear-gradient(90deg,#57b84a,#a8d94e)'
+    : ratio < 0.75 ? 'linear-gradient(90deg,#f2b63c,#ffd54f)'
+    : 'linear-gradient(90deg,#e64632,#ff7a4d)';
+  $('stressState').textContent = state === 'broken' ? '折れた！'
+    : ratio < 0.3 ? 'らくらく' : ratio < 0.6 ? 'きしんでる…' : ratio < 0.85 ? 'あぶない！' : '折れそう！！';
+  var warn = $('warn');
+  if (state === 'playing' && groundContact){ warn.textContent = '⚠️ 地面に当たってる！↺↻で回転して'; warn.style.display = 'block'; }
+  else if (state === 'playing' && nearGround && pulled > 70){ warn.textContent = '地面に着きそう…↺↻で回転できるよ'; warn.style.display = 'block'; }
+  else warn.style.display = 'none';
+  $('softenBtn').classList.toggle('active', softenLeft > 0);
+  $('softenBtn').firstChild.textContent = softenLeft > 0
+    ? '🪏 やわらかい！あと' + Math.ceil(softenLeft) + '秒 ' : '🪏 土をやわらかく ';
+}
+function syncItems(){
+  $('softenCnt').textContent = softenCount;
+  $('waterCnt').textContent = waterCount;
+  $('softenBtn').disabled = softenCount <= 0;
+  $('waterBtn').disabled = waterCount <= 0;
+}
+function syncAngleUI(){
+  $('angleSlider').value = Math.round(pullAngle);
+  var a = Math.round(pullAngle);
+  $('angleVal').textContent = a === 0 ? 'まっすぐ' : (a > 0 ? '右 ' + a + '°' : '左 ' + (-a) + '°');
+}
+
+/* ================= 入力 ================= */
+function holdButton(el, on, off){
+  function start(e){ e.preventDefault(); initAudio(); el.classList.add('held'); on(); }
+  function end(e){ if (e) e.preventDefault(); el.classList.remove('held'); off(); }
+  el.addEventListener('pointerdown', start);
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('pointerleave', end);
+  el.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+}
+holdButton($('pullBtn'), function(){ if (state === 'playing') pullHeld = true; }, function(){ pullHeld = false; });
+holdButton($('angleL'), function(){ angleKeyDir = -1; }, function(){ if (angleKeyDir < 0) angleKeyDir = 0; });
+holdButton($('angleR'), function(){ angleKeyDir = 1; }, function(){ if (angleKeyDir > 0) angleKeyDir = 0; });
+holdButton($('rotL'), function(){ rotKeyDir = -1; sfx.click(); }, function(){ if (rotKeyDir < 0) rotKeyDir = 0; });
+holdButton($('rotR'), function(){ rotKeyDir = 1; sfx.click(); }, function(){ if (rotKeyDir > 0) rotKeyDir = 0; });
+$('angleSlider').addEventListener('input', function(e){
+  initAudio(); pullAngle = clamp(parseFloat(e.target.value), -70, 70); syncAngleUI();
+});
+/* ドラッグで引く */
+var dragId = null, dragLast = null, dragStart = null;
+cv.addEventListener('pointerdown', function(e){
+  initAudio();
+  if (state !== 'playing') return;
+  dragId = e.pointerId; dragLast = { x: e.clientX, y: e.clientY }; dragStart = dragLast;
+  cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener('pointermove', function(e){
+  if (e.pointerId !== dragId || state !== 'playing' || !dragLast) return;
+  var dx = e.clientX - dragLast.x, dy = e.clientY - dragLast.y;
+  var totalDx = e.clientX - dragStart.x, totalDy = e.clientY - dragStart.y;
+  if (Math.hypot(totalDx, totalDy) > 14){
+    /* ドラッグ方向が引く向き */
+    pullAngle = clamp(Math.atan2(totalDx, -totalDy) * 180 / Math.PI, -70, 70);
+    syncAngleUI();
+  }
+  var a = pullAngle * Math.PI / 180;
+  var along = dx * Math.sin(a) + dy * (-Math.cos(a)); /* 引く向きへの移動量(px) */
+  if (along > 0){
+    pendingDrag = Math.min(40, pendingDrag + along * 0.12); /* 300pxドラッグ≒36cm */
+  }
+  dragLast = { x: e.clientX, y: e.clientY };
+});
+function endDrag(e){ if (e.pointerId === dragId){ dragId = null; dragLast = null; } }
+cv.addEventListener('pointerup', endDrag);
+cv.addEventListener('pointercancel', endDrag);
+document.addEventListener('touchmove', function(e){ e.preventDefault(); }, { passive: false });
+document.addEventListener('gesturestart', function(e){ e.preventDefault(); });
+
+/* アイテム */
+$('softenBtn').addEventListener('click', function(){
+  initAudio();
+  if (state !== 'playing' || softenCount <= 0) return;
+  softenCount--; softenLeft = 12;
+  sfx.soften(); syncItems();
+  var ex = exitPoint();
+  spawnParticles(ex.x, groundY, 26, ['#c9a35f', '#a97a4c', '#e8d9ae'], 150, 380, 3.5);
+  toast('🪏 土がやわらかくなった（12秒）');
+});
+$('waterBtn').addEventListener('click', function(){
+  initAudio();
+  if (state !== 'playing' || waterCount <= 0) return;
+  waterCount--; waterUses++;
+  stress = Math.max(0, stress - 12);
+  sfx.water(); setTimeout(function(){ sfx.item(); }, 180); syncItems();
+  var r = radishPoints();
+  spawnParticles(r.tip.x, r.tip.y - 30, 30, ['#5db9f0', '#a5ddf7', '#ffffff'], 130, 420, 3.2);
+  toast('💧 太くなった！折れにくさアップ');
+});
+
+/* 音量 */
+function syncVolumeUI(){
+  document.querySelectorAll('.bgmRange').forEach(function(el){ el.value = bgmVol; });
+  document.querySelectorAll('.seRange').forEach(function(el){ el.value = seVol; });
+  document.querySelectorAll('.bgmNum').forEach(function(el){ el.textContent = bgmVol; });
+  document.querySelectorAll('.seNum').forEach(function(el){ el.textContent = seVol; });
+}
+document.querySelectorAll('.bgmRange').forEach(function(el){
+  el.addEventListener('input', function(){
+    initAudio(); bgmVol = clamp(parseInt(el.value, 10), 0, 10);
+    localStorage.setItem('daikon_bgm_vol', String(bgmVol));
+    if (bgmGain) bgmGain.gain.value = bgmVol / 10 * 0.16;
+    syncVolumeUI();
+    if (AC && bgmVol > 0){ /* 確認音 */
+      var o = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime;
+      o.type = 'triangle'; o.frequency.value = 659;
+      g.gain.setValueAtTime(0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      o.connect(g); g.connect(bgmGain); o.start(t); o.stop(t + 0.32);
+    }
+  });
+});
+document.querySelectorAll('.seRange').forEach(function(el){
+  el.addEventListener('input', function(){
+    initAudio(); seVol = clamp(parseInt(el.value, 10), 0, 10);
+    localStorage.setItem('daikon_se_vol', String(seVol));
+    if (seGain) seGain.gain.value = seVol / 10 * 0.9;
+    syncVolumeUI(); sfx.click();
+  });
+});
+syncVolumeUI();
+
+$('startBtn').addEventListener('click', function(){
+  initAudio(); sfx.item();
+  $('startOverlay').classList.add('hidden');
+  newGame();
+  toast('葉っぱを引っ張ってみよう！');
+});
+$('retryBtn').addEventListener('click', function(){
+  initAudio(); sfx.click();
+  $('resultOverlay').classList.add('hidden');
+  newGame();
+});
+$('gearBtn').addEventListener('click', function(){
+  initAudio(); sfx.click();
+  $('settingsOverlay').classList.remove('hidden');
+});
+$('closeSettings').addEventListener('click', function(){
+  sfx.click(); $('settingsOverlay').classList.add('hidden');
+});
+
+/* 初期表示用に1本用意（スタート前も背景で見える） */
+totalLen = 150; curve = makeCurve(totalLen); pulled = 6;
+syncAngleUI(); syncItems(); updateHUD();
+
+/* ================= メインループ ================= */
+var lastTs = 0;
+function frame(ts){
+  var dt = Math.min(0.05, lastTs ? (ts - lastTs) / 1000 : 0.016);
+  lastTs = ts; timeNow += dt;
+  update(dt);
+  drawBackground(dt);
+  drawHint();
+  drawRadish();
+  drawParticles(dt);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* テスト用フック */
+window.__daikon = {
+  get state(){ return state; }, get pulled(){ return pulled; },
+  get totalLen(){ return totalLen; }, get stress(){ return stress; },
+  get maxStress(){ return maxStressFor(waterUses); },
+  get ideal(){ return idealAngleAt(curve, pulled); },
+  get groundContact(){ return groundContact; },
+  newGame: newGame,
+  setPullAngle: function(a){ pullAngle = clamp(a, -70, 70); syncAngleUI(); },
+  setRot: function(a){ rotAngle = clamp(a, -85, 85); },
+  holdPull: function(v){ pullHeld = !!v; },
+  step: function(dt){ update(dt); }
+};
+</script>
+</body>
+</html>
