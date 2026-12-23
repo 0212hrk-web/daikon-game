@@ -101,14 +101,14 @@
   </div>
   <button id="gearBtn" aria-label="設定">⚙️</button>
 </div>
-<div id="warn">⚠️ 地面に当たってる！回転して</div>
+<div id="warn">⚠️ 地面に当たってる！↺↻で手前向きに回して</div>
 <div id="toast"></div>
 
 <div id="dock">
   <div class="dockRow">
-    <button class="ctl" id="rotL" aria-label="左に回転">↺</button>
+    <button class="ctl" id="rotL" aria-label="左回りに回転（大根を軸に）">↺</button>
     <button class="ctl" id="pullBtn">⬆ 引っ張る（長押し）</button>
-    <button class="ctl" id="rotR" aria-label="右に回転">↻</button>
+    <button class="ctl" id="rotR" aria-label="右回りに回転（大根を軸に）">↻</button>
   </div>
   <div class="dockRow">
     <button class="ctl angBtn" id="angleL">◀</button>
@@ -128,12 +128,13 @@
 <div class="overlay" id="startOverlay">
   <div class="panel">
     <h1>🥕 大根抜きゲーム</h1>
-    <div class="sub">どれだけ長い大根を抜けるかな？</div>
+    <div class="sub">折れるまで、どこまで長く抜けるかな？</div>
     <div class="howto">
-      ・大根は土の中で<b>曲がって</b>います。曲がりに合わせて<b>引く向き</b>を変えないと、負担がたまって<b>折れて</b>しまいます。<br>
-      ・土の<b>ふくらみ・ひび割れ</b>と、負担ゲージ・きしむ音がヒントです。<br>
+      ・大根は土の中で<b>曲がって</b>います。曲がりに合わせて<b>引く向き</b>を変えないと、負担がたまって<b>折れて</b>しまいます。終わりは折れたときだけ。何百cmでも抜き続けられます。<br>
+      ・土の<b>ふくらみ・ひび割れ</b>と、負担ゲージ・きしむ音・大根のヒビがヒントです。<br>
       ・操作は<b>ドラッグで引く</b>か、向きを決めて<b>「引っ張る」長押し</b>。少しずつ引いて様子を見よう。<br>
-      ・抜けた部分が地面に着きそうなら<b>↺↻で回転</b>。<br>
+      ・<b>↺↻長押し</b>で大根を軸にぐるっと回転（先が横の円を描きます）。半回転すると曲がりが反対側になり、手前向きだと引く向きが合わせにくくなります。<br>
+      ・長くなると重みで垂れて地面に当たります。<b>手前向きに回す</b>と当たらなくなります。<br>
       ・<b>🪏土をやわらかく</b>＝しばらく負担がたまりにくい。<b>💧水</b>＝大根が太くなって折れにくくなる。50cm抜くごとに各+1回。
     </div>
     <div class="volRow"><span class="lab">🎵 BGM</span><input type="range" class="bgmRange" min="0" max="10" step="1"><span class="num bgmNum">5</span></div>
@@ -144,7 +145,7 @@
 
 <div class="overlay hidden" id="resultOverlay">
   <div class="panel">
-    <h2 id="resultTitle">収穫成功！</h2>
+    <h2 id="resultTitle">折れちゃった…</h2>
     <div id="resultText"></div>
     <button class="bigBtn" id="retryBtn">もう1本抜く</button>
   </div>
@@ -166,19 +167,26 @@
 function clamp(v, lo, hi){ return v < lo ? lo : (v > hi ? hi : v); }
 function lerp(a, b, t){ return a + (b - a) * t; }
 
-/* 大根の曲がり: 15cmごとの「理想の引く角度(度, +が右)」の列を作る */
-function makeCurve(totalLen, rand){
-  rand = rand || Math.random;
-  var pts = [], a = (rand() * 16 - 8), step = 15;
-  var n = Math.ceil(totalLen / step) + 2;
-  for (var i = 0; i < n; i++){
-    pts.push(a);
-    a = a * 0.96 + (rand() * 42 - 21);      /* 少しずつ曲がる。急激すぎない */
-    a = clamp(a, -55, 55);
+/* 大根の曲がり: 15cmごとの「曲がりの角度(度, +が右)」。
+   エンドレス: 抜くほど先まで自動で生成され続ける（総長の上限なし） */
+function makeCurve(rand){
+  var curve = { step: 15, pts: [], a: 0, rand: rand || Math.random };
+  curve.a = curve.rand() * 16 - 8;
+  ensureCurve(curve, 300);
+  return curve;
+}
+function ensureCurve(curve, pulledCm){
+  var need = Math.ceil(Math.max(0, pulledCm) / curve.step) + 3;
+  while (curve.pts.length < need){
+    curve.pts.push(curve.a);
+    /* 深くなるほど少しだけ曲がりが強くなる（上限+40%）。急激すぎない */
+    var grow = 1 + Math.min(0.4, curve.pts.length * curve.step / 1500);
+    curve.a = clamp(curve.a * 0.96 + (curve.rand() * 42 - 21) * grow, -55, 55);
   }
-  return { step: step, pts: pts };
+  return curve;
 }
 function idealAngleAt(curve, pulledCm){
+  ensureCurve(curve, pulledCm);
   var f = Math.max(0, pulledCm) / curve.step;
   var i = Math.floor(f), t = f - i;
   var a = curve.pts[Math.min(i, curve.pts.length - 1)];
@@ -201,20 +209,43 @@ function stressRate(diffDeg, opts){
   return rate;
 }
 function maxStressFor(waterUses){ return 100 + waterUses * 20; }
+/* 大根を軸にした回転 phi(度, 連続回転):
+   phi=0 右へ倒れて見える / 90 手前向き(短く太く) / 180 左 / 270 奥向き(小さく)。
+   土の中の曲がり bend は回転で向きが変わる:
+   画面内の成分 = bend*cos(phi)（180°で反転）、手前/奥の成分 = bend*sin(phi)。
+   手前/奥成分は引く向きでは合わせられないので負担になる。
+   → 回転で曲がりを画面平面に合わせてから引く向きを合わせるのが最適。 */
+function bendInPlane(bendDeg, phiDeg){ return bendDeg * Math.cos(phiDeg * Math.PI / 180); }
+function pullDiff(pullAngleDeg, bendDeg, phiDeg){
+  var phi = phiDeg * Math.PI / 180;
+  var inPlane = bendDeg * Math.cos(phi);
+  var depth = 0.7 * bendDeg * Math.sin(phi);
+  return Math.hypot(pullAngleDeg - inPlane, depth);
+}
+/* 抜けた部分の垂れ具合(ラジアン)。長くなるほど重みで垂れる */
+function leanFor(pulledCm){ return 1.5 * clamp((pulledCm - 30) / 220, 0, 1); }
+/* 地面接触: 垂れて左右に倒れているときだけ当たる。
+   手前向き(phi≈90°)や奥向き(270°)に回すと当たらない */
+function groundContactFor(pulledCm, phiDeg){
+  return leanFor(pulledCm) > 1.32 && Math.abs(Math.cos(phiDeg * Math.PI / 180)) > 0.5;
+}
+function nearGroundFor(pulledCm, phiDeg){
+  return leanFor(pulledCm) > 1.05 && Math.abs(Math.cos(phiDeg * Math.PI / 180)) > 0.5;
+}
 /*CORE-END*/
 
 /* ================= 状態 ================= */
 var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
 var W = 0, H = 0, DPR = 1, groundY = 0;
-var state = 'ready'; /* ready / playing / broken / harvested */
-var totalLen = 150, pulled = 0, curve = makeCurve(totalLen);
+var state = 'ready'; /* ready / playing / broken（終了は折れたときだけ） */
+var pulled = 0, curve = makeCurve();
 var pullAngle = 0;          /* -70..70 度 */
-var rotAngle = 0;           /* -85..85 度 */
+var phi = 0;                /* 大根を軸にした回転(度)。0=右倒れ 90=手前 180=左 270=奥、連続回転 */
 var stress = 0, waterUses = 0, softenLeft = 0; /* softenLeft: 残り秒 */
 var softenCount = 3, waterCount = 3, milestone = 0;
 var pullHeld = false, dragSpeed = 0, pendingDrag = 0, angleKeyDir = 0, rotKeyDir = 0;
 var groundContact = false, nearGround = false, lastDiff = 0, pullingNow = false;
-var breakAnim = 0, harvestAnim = 0, resultShown = false;
+var breakAnim = 0, resultShown = false;
 var particles = [], clouds = [], birds = [], grassBlades = [], flowers = [], soilSpecks = [];
 var best = parseInt(localStorage.getItem('daikon_best') || '0', 10) || 0;
 var bgmVol = clamp(parseInt(localStorage.getItem('daikon_bgm_vol') || '5', 10), 0, 10);
@@ -249,39 +280,49 @@ function resize(){
 window.addEventListener('resize', resize);
 resize();
 
-function pxPerCm(){ return clamp((groundY - 110) / 255, 1.1, 2.3); }
 function exitPoint(){ return { x: W / 2, y: groundY }; }
 
-/* 抜けた部分の形（点列）。s=0が土の出口、s=1が葉っぱ側 */
+/* 抜けた部分の形（点列）。t=0が土の出口、t=1が葉っぱ側。
+   大根を軸に回転(phi)すると先が横の円を描く:
+   phi=0 右へ倒れる / 90 手前向き(短く太く見える) / 180 左 / 270 奥向き(小さく)。
+   見た目の長さは漸近的に上限へ近づくので、何百cmでも画面に収まる。 */
 function radishPoints(){
   var ex = exitPoint();
-  var theta = (pullAngle * 0.45 + rotAngle) * Math.PI / 180;
-  if (state === 'broken') theta += breakAnim * 1.15; /* 折れて倒れる */
-  var lenPx = 16 + pulled * pxPerCm();
-  var dirX = Math.sin(theta), dirY = -Math.cos(theta);
-  var tipX = ex.x + dirX * lenPx, tipY = ex.y + dirY * lenPx;
-  if (state === 'broken') tipY += breakAnim * breakAnim * 60;
-  var bend = Math.sin(pulled * 0.045) * 12 + rotAngle * 0.12;
-  var cxp = ex.x + dirX * lenPx * 0.5 + Math.cos(theta) * bend;
-  var cyp = ex.y + dirY * lenPx * 0.5 + Math.sin(theta) * bend;
+  var phiRad = phi * Math.PI / 180;
+  var cosPhi = Math.cos(phiRad), sinPhi = Math.sin(phiRad);
+  var maxLenPx = groundY * 1.18;
+  var lenPx = 16 + maxLenPx * (1 - Math.exp(-pulled / 170));
+  var lean = leanFor(pulled);
+  if (state === 'broken') lean += breakAnim * 0.55; /* 折れて倒れる */
+  var pullTilt = Math.sin(pullAngle * 0.4 * Math.PI / 180);
+  var N = 28, ds = lenPx / N;
+  var x3 = 0, y3 = 0, z3 = 0; /* x:右 y:上 z:手前 */
   var pts = [];
-  for (var i = 0; i <= 24; i++){
-    var t = i / 24, u = 1 - t;
-    pts.push({ x: u*u*ex.x + 2*u*t*cxp + t*t*tipX,
-               y: u*u*ex.y + 2*u*t*cyp + t*t*tipY, t: t });
+  for (var i = 0; i <= N; i++){
+    var t = i / N;
+    var scale = clamp(1 + z3 / 850, 0.72, 1.42);        /* 手前ほど大きく、奥ほど小さく */
+    var sxRaw = (x3 + pullTilt * lenPx * t * 0.22 * (0.35 + 0.65 * Math.abs(cosPhi))) * scale;
+    var sx = ex.x + Math.tanh(sxRaw / (W * 0.40)) * (W * 0.40); /* 画面内に収める */
+    var sy = ex.y - y3 * scale;
+    if (state === 'broken') sy += breakAnim * breakAnim * 70 * t;
+    if (sy > groundY + 6) sy = groundY + 6;              /* 地面より下へは沈まない */
+    pts.push({ x: sx, y: sy, t: t, scale: scale, z: z3 });
+    if (i < N){
+      var u = (i + 0.5) / N;
+      var alpha = Math.min(1.72, lean * (0.82 + 0.32 * u)); /* 先ほど垂れる */
+      x3 += Math.sin(alpha) * cosPhi * ds;
+      z3 += Math.sin(alpha) * sinPhi * ds;
+      y3 += Math.cos(alpha) * ds;
+    }
   }
-  return { pts: pts, theta: theta, lenPx: lenPx, tip: pts[pts.length - 1] };
+  var tip = pts[pts.length - 1], pre = pts[pts.length - 4];
+  var theta = Math.atan2(tip.x - pre.x, -(tip.y - pre.y)); /* 葉っぱの向き */
+  return { pts: pts, theta: theta, lenPx: lenPx, tip: tip, lean: lean,
+           cosPhi: cosPhi, sinPhi: sinPhi };
 }
 function checkGround(){
-  var r = radishPoints();
-  groundContact = false; nearGround = false;
-  if (pulled < 25) return;
-  for (var i = 0; i < r.pts.length; i++){
-    var p = r.pts[i];
-    if (p.t < 0.18) continue;
-    if (p.y > groundY - 3) groundContact = true;
-    if (p.y > groundY - 46) nearGround = true;
-  }
+  groundContact = groundContactFor(pulled, phi);
+  nearGround = nearGroundFor(pulled, phi);
 }
 
 /* ================= 音 ================= */
@@ -352,7 +393,6 @@ var sfx = {
   water: function(){ noiseBurst(0.55, 0.22, 1600, 'bandpass'); tone(700, 0.4, 'sine', 0.10, 1300); },
   item: function(){ [784, 988, 1175].forEach(function(f, i){ setTimeout(function(){ tone(f, 0.16, 'triangle', 0.2); }, i * 70); }); },
   breakIt: function(){ noiseBurst(0.22, 0.55, 2400, 'highpass'); tone(320, 0.4, 'sawtooth', 0.22, 70); },
-  harvest: function(){ [523,659,784,1047,1319].forEach(function(f, i){ setTimeout(function(){ tone(f, 0.34, 'triangle', 0.26); }, i * 110); }); },
   milestone: function(){ tone(1047, 0.14, 'triangle', 0.2); setTimeout(function(){ tone(1319, 0.2, 'triangle', 0.2); }, 90); }
 };
 
@@ -464,14 +504,17 @@ function drawBackground(dt){
 }
 function drawHint(){
   if (state !== 'playing' && state !== 'ready') return;
-  var ideal = idealAngleAt(curve, pulled);
+  var bend = idealAngleAt(curve, pulled);
+  var ideal = bendInPlane(bend, phi); /* 回転後の画面内の曲がり */
+  var depth = bend * Math.sin(phi * Math.PI / 180); /* +手前向き / -奥向き */
   var ex = exitPoint();
   var off = Math.sin(ideal * Math.PI / 180) * 52;
-  /* 土のふくらみ（曲がりの向きにずれる） */
+  /* 土のふくらみ（画面内の曲がりの向きにずれ、手前向きだと大きく奥向きだと小さい） */
+  var moundScale = 1 + clamp(depth, -55, 55) / 55 * 0.35;
   ctx.fillStyle = 'rgba(120,82,44,.9)';
-  ctx.beginPath(); ctx.ellipse(ex.x + off * 0.55, groundY + 3, 46, 13, 0, Math.PI, 6.29); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(ex.x + off * 0.55, groundY + 3, 46 * moundScale, 13 * moundScale, 0, Math.PI, 6.29); ctx.fill();
   ctx.fillStyle = 'rgba(150,105,58,.9)';
-  ctx.beginPath(); ctx.ellipse(ex.x + off * 0.55, groundY + 1, 34, 10, 0, Math.PI, 6.29); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(ex.x + off * 0.55, groundY + 1, 34 * moundScale, 10 * moundScale, 0, Math.PI, 6.29); ctx.fill();
   /* ひび割れ（向き側に伸びる） */
   var dir = ideal === 0 ? 1 : Math.sign(ideal);
   var crackLen = 14 + Math.abs(ideal) * 1.15;
@@ -489,28 +532,42 @@ function drawHint(){
 }
 function drawRadish(){
   var r = radishPoints(), pts = r.pts;
+  var ex0 = exitPoint();
+  /* 回転中は先が描く横の円をうっすら表示 */
+  if (state === 'playing' && rotKeyDir !== 0 && r.lean > 0.15){
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 2; ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    var guideR = clamp(r.lenPx * Math.sin(r.lean) * 0.55, 30, W * 0.42);
+    ctx.ellipse(ex0.x, groundY + 8, guideR, Math.max(8, guideR * 0.20), 0, 0, 6.29);
+    ctx.stroke(); ctx.restore();
+  }
+  /* 地面の影（手前ほど大きく濃く、奥ほど小さく薄く） */
+  ctx.fillStyle = 'rgba(40,60,20,' + (0.13 + Math.max(0, r.sinPhi) * 0.10) + ')';
+  ctx.beginPath();
+  ctx.ellipse(r.tip.x, groundY + 9, 30 * r.tip.scale, 7 * r.tip.scale, 0, 0, 6.29);
+  ctx.fill();
   var shake = (state === 'playing' && pullingNow && lastDiff > TOLERANCE_DEG)
     ? Math.min(3.2, (lastDiff - TOLERANCE_DEG) * 0.07) : 0;
   var shX = shake ? (Math.random() - 0.5) * 2 * shake : 0;
   var thick = 13.5 + waterUses * 2.4;                 /* 水で太くなる */
-  var frac = clamp(pulled / Math.max(1, totalLen), 0, 1);
+  var frac = 1 - Math.exp(-pulled / 200);             /* 長いほど出口側が細く見える */
   function halfW(t){ /* t=0 出口側（細い）→ t=1 葉側（太い） */
-    var base = lerp(thick * (1 - frac * 0.55), thick, Math.pow(t, 0.8));
-    if (state === 'harvested' && t < 0.06) base *= (t / 0.06) * 0.7 + 0.05; /* 先っぽ */
-    return base;
+    return lerp(thick * (1 - frac * 0.5), thick, Math.pow(t, 0.8));
   }
   var left = [], right = [];
   for (var i = 0; i < pts.length; i++){
     var p = pts[i];
     var q = pts[Math.min(i + 1, pts.length - 1)], o = pts[Math.max(i - 1, 0)];
     var dx = q.x - o.x, dy = q.y - o.y, m = Math.hypot(dx, dy) || 1;
-    var nx = -dy / m, ny = dx / m, w = halfW(p.t);
+    var nx = -dy / m, ny = dx / m, w = halfW(p.t) * p.scale; /* 手前ほど太く見える */
     left.push({ x: p.x + nx * w + shX, y: p.y + ny * w });
     right.push({ x: p.x - nx * w + shX, y: p.y - ny * w });
   }
+  var hl = clamp(0.35 + r.sinPhi * 0.22, 0.08, 0.85); /* 光の当たり方が軸回転で動く */
   var grad = ctx.createLinearGradient(pts[0].x - thick, 0, pts[0].x + thick, 0);
-  grad.addColorStop(0, '#e9e4d2'); grad.addColorStop(0.35, '#ffffff');
-  grad.addColorStop(0.75, '#fdfbf2'); grad.addColorStop(1, '#d8d2ba');
+  grad.addColorStop(0, '#e9e4d2'); grad.addColorStop(hl, '#ffffff');
+  grad.addColorStop(clamp(hl + 0.4, 0, 1), '#fdfbf2'); grad.addColorStop(1, '#d8d2ba');
   ctx.beginPath();
   ctx.moveTo(left[0].x, left[0].y);
   left.forEach(function(p){ ctx.lineTo(p.x, p.y); });
@@ -525,7 +582,26 @@ function drawRadish(){
   ctx.strokeStyle = 'rgba(180,170,145,.5)'; ctx.lineWidth = 1.4;
   for (var k = 3; k < pts.length - 2; k += 3){
     ctx.beginPath(); ctx.moveTo(left[k].x, left[k].y);
-    ctx.quadraticCurveTo(pts[k].x + shX, pts[k].y + 3, right[k].x, right[k].y); ctx.stroke();
+    ctx.quadraticCurveTo(pts[k].x + shX + r.sinPhi * halfW(pts[k].t) * pts[k].scale * 0.7,
+      pts[k].y + 3, right[k].x, right[k].y); ctx.stroke();
+  }
+  /* 表面の陰影帯（軸回転で大根の表面を回って見える） */
+  ctx.lineCap = 'round';
+  [[r.sinPhi, 'rgba(150,140,110,.20)', 0.85], [-r.sinPhi, 'rgba(255,255,255,.35)', 0.6]].forEach(function(band){
+    ctx.strokeStyle = band[1]; ctx.lineWidth = thick * band[2];
+    ctx.beginPath();
+    for (var bi = 1; bi < pts.length - 1; bi++){
+      var bp = pts[bi], bq = pts[bi + 1], bo = pts[bi - 1];
+      var bdx = bq.x - bo.x, bdy = bq.y - bo.y, bm = Math.hypot(bdx, bdy) || 1;
+      var bx = bp.x + (-bdy / bm) * band[0] * halfW(bp.t) * bp.scale * 0.62 + shX;
+      var by = bp.y + (bdx / bm) * band[0] * halfW(bp.t) * bp.scale * 0.62;
+      if (bi === 1) ctx.moveTo(bx, by); else ctx.lineTo(bx, by);
+    }
+    ctx.stroke();
+  });
+  if (r.sinPhi < -0.25){ /* 奥向きは少し暗く */
+    ctx.fillStyle = 'rgba(70,90,120,' + (-r.sinPhi * 0.13) + ')';
+    ctx.fillRect(0, 0, W, H);
   }
   /* 負担が高いと赤み */
   var sr = stress / maxStressFor(waterUses);
@@ -582,9 +658,12 @@ function drawRadish(){
   /* 葉っぱ */
   var tip = r.tip, sway = Math.sin(timeNow * 2.2) * 0.06;
   ctx.save(); ctx.translate(tip.x + shX, tip.y); ctx.rotate(r.theta + sway);
+  ctx.scale(tip.scale, tip.scale);
   var leafCols = ['#3e9c34', '#57b84a', '#2e7d1c', '#6fce5a', '#479e3a'];
   for (var L = 0; L < 5; L++){
-    var la = (L - 2) * 0.42, llen = 44 + (L % 2) * 14 + waterUses * 2;
+    var leafPhase = phi * Math.PI / 180 + L * 6.283 / 5; /* 軸回転で葉の向きが回る */
+    var la = (L - 2) * 0.42 + Math.sin(leafPhase) * 0.30;
+    var llen = (44 + (L % 2) * 14 + waterUses * 2) * (0.78 + 0.30 * Math.cos(leafPhase));
     ctx.save(); ctx.rotate(la);
     ctx.fillStyle = leafCols[L];
     ctx.beginPath();
@@ -630,12 +709,11 @@ function drawParticles(dt){
 
 /* ================= ゲーム進行 ================= */
 function newGame(){
-  totalLen = Math.round(90 + Math.random() * 150); /* 90〜240cm */
-  curve = makeCurve(totalLen);
-  pulled = 0; pullAngle = 0; rotAngle = 0; stress = 0;
+  curve = makeCurve(); /* エンドレス: 曲がりは抜くほど生成され続ける */
+  pulled = 0; pullAngle = 0; phi = 0; stress = 0;
   waterUses = 0; softenLeft = 0; softenCount = 3; waterCount = 3; milestone = 0;
   pullHeld = false; dragSpeed = 0; pendingDrag = 0; groundContact = false; nearGround = false;
-  breakAnim = 0; harvestAnim = 0; resultShown = false; particles = [];
+  breakAnim = 0; resultShown = false; particles = [];
   state = 'playing';
   syncAngleUI(); syncItems(); updateHUD();
 }
@@ -644,31 +722,24 @@ function toast(msg){
   clearTimeout(toast._tm);
   toast._tm = setTimeout(function(){ t.style.opacity = '0'; }, 1500);
 }
-function finish(kind){
-  state = kind; pullHeld = false; dragSpeed = 0; pendingDrag = 0;
+function finish(){
+  state = 'broken'; pullHeld = false; dragSpeed = 0; pendingDrag = 0;
   var ex = exitPoint();
-  if (kind === 'broken'){
-    sfx.breakIt();
-    spawnParticles(ex.x, groundY, 34, ['#8a5f36', '#5b3d20', '#c9a35f'], 190, 520, 4);
-  } else {
-    sfx.harvest();
-    spawnParticles(W / 2, groundY - 160, 70, ['#ff8fb2', '#ffd54f', '#7ed957', '#5db9f0', '#ffffff'], 260, 300, 4.5);
-  }
+  sfx.breakIt();
+  spawnParticles(ex.x, groundY, 34, ['#8a5f36', '#5b3d20', '#c9a35f'], 190, 520, 4);
   var len = Math.round(pulled);
   var isBest = len > best;
   if (isBest){ best = len; localStorage.setItem('daikon_best', String(best)); }
   setTimeout(function(){
     if (resultShown) return; resultShown = true;
-    var bonus = kind === 'harvested' ? 50 + Math.max(0, Math.round(maxStressFor(waterUses) - stress)) : 0;
-    $('resultTitle').textContent = kind === 'harvested' ? '🎉 収穫成功！' : '💔 折れちゃった…';
+    $('resultTitle').textContent = '💔 折れちゃった…';
     $('resultText').innerHTML =
-      (kind === 'harvested' ? '全部抜けた！すごい！<br>' : '土の中で折れてしまった。<br>') +
+      '土の中で折れてしまった。<br>' +
       '<span class="big">' + len + ' cm</span>' +
-      (bonus ? '<br>収穫ボーナス +' + bonus + '点（合計 ' + (len + bonus) + '点）' : '') +
       '<br>ベスト記録 ' + best + 'cm' + (isBest ? ' 🎊 新記録！' : '');
     $('resultOverlay').classList.remove('hidden');
     updateHUD();
-  }, kind === 'broken' ? 1000 : 900);
+  }, 1000);
 }
 var soilSfxTimer = 0;
 function update(dt){
@@ -676,7 +747,8 @@ function update(dt){
     pullAngle = clamp(pullAngle + angleKeyDir * 55 * dt, -70, 70); syncAngleUI();
   }
   if (rotKeyDir && state === 'playing'){
-    rotAngle = clamp(rotAngle + rotKeyDir * 70 * dt, -85, 85);
+    phi = (phi + rotKeyDir * 150 * dt) % 360; /* 長押しで回り続ける */
+    if (phi < 0) phi += 360;
   }
   if (softenLeft > 0) softenLeft = Math.max(0, softenLeft - dt);
   checkGround();
@@ -690,8 +762,8 @@ function update(dt){
       speed = dt > 0 ? consume / dt : 0;
     }
     dragSpeed = speed;
-    var ideal = idealAngleAt(curve, pulled);
-    lastDiff = Math.abs(pullAngle - ideal);
+    var bend = idealAngleAt(curve, pulled);
+    lastDiff = pullDiff(pullAngle, bend, phi);
     if (speed > 0.1){
       pullingNow = true;
       pulled += speed * dt;
@@ -710,20 +782,13 @@ function update(dt){
         toast('🎁 50cm突破！アイテム各+1');
         sfx.milestone(); syncItems();
       }
-      if (pulled >= totalLen){ pulled = totalLen; stress = clamp(stress, 0, maxStressFor(waterUses)); finish('harvested'); }
-      else if (stress >= maxStressFor(waterUses)){ stress = maxStressFor(waterUses); finish('broken'); }
+      if (stress >= maxStressFor(waterUses)){ stress = maxStressFor(waterUses); finish(); }
     } else {
       stress -= 5 * dt; /* 休むと少し回復 */
     }
     stress = clamp(stress, 0, maxStressFor(waterUses));
   }
   if (state === 'broken') breakAnim = Math.min(1, breakAnim + dt * 1.6);
-  if (state === 'harvested'){
-    harvestAnim += dt;
-    if (Math.random() < 0.25)
-      spawnParticles(W * (0.25 + Math.random() * 0.5), groundY - 200 - Math.random() * 80, 3,
-        ['#ff8fb2', '#ffd54f', '#7ed957', '#ffffff'], 120, 260, 4);
-  }
   /* きしみ音 */
   if (AC && creakGain){
     var target = 0;
@@ -748,8 +813,8 @@ function updateHUD(){
   $('stressState').textContent = state === 'broken' ? '折れた！'
     : ratio < 0.3 ? 'らくらく' : ratio < 0.6 ? 'きしんでる…' : ratio < 0.85 ? 'あぶない！' : '折れそう！！';
   var warn = $('warn');
-  if (state === 'playing' && groundContact){ warn.textContent = '⚠️ 地面に当たってる！↺↻で回転して'; warn.style.display = 'block'; }
-  else if (state === 'playing' && nearGround && pulled > 70){ warn.textContent = '地面に着きそう…↺↻で回転できるよ'; warn.style.display = 'block'; }
+  if (state === 'playing' && groundContact){ warn.textContent = '⚠️ 地面に当たってる！↺↻で手前向きに回して'; warn.style.display = 'block'; }
+  else if (state === 'playing' && nearGround){ warn.textContent = '地面に着きそう…↺↻で手前向きに回すと当たらないよ'; warn.style.display = 'block'; }
   else warn.style.display = 'none';
   $('softenBtn').classList.toggle('active', softenLeft > 0);
   $('softenBtn').firstChild.textContent = softenLeft > 0
@@ -887,7 +952,7 @@ $('closeSettings').addEventListener('click', function(){
 });
 
 /* 初期表示用に1本用意（スタート前も背景で見える） */
-totalLen = 150; curve = makeCurve(totalLen); pulled = 6;
+curve = makeCurve(); pulled = 6; phi = 0;
 syncAngleUI(); syncItems(); updateHUD();
 
 /* ================= メインループ ================= */
@@ -907,16 +972,28 @@ requestAnimationFrame(frame);
 /* テスト用フック */
 window.__daikon = {
   get state(){ return state; }, get pulled(){ return pulled; },
-  get totalLen(){ return totalLen; }, get stress(){ return stress; },
+  get stress(){ return stress; },
   get maxStress(){ return maxStressFor(waterUses); },
-  get ideal(){ return idealAngleAt(curve, pulled); },
+  get bend(){ return idealAngleAt(curve, pulled); },
+  get ideal(){ return bendInPlane(idealAngleAt(curve, pulled), phi); },
+  get diff(){ return lastDiff; },
+  get phi(){ return phi; },
+  get curvePoints(){ return curve.pts.length; },
   get groundContact(){ return groundContact; },
+  get nearGround(){ return nearGround; },
+  get softenCount(){ return softenCount; }, get waterCount(){ return waterCount; },
   newGame: newGame,
   setPullAngle: function(a){ pullAngle = clamp(a, -70, 70); syncAngleUI(); },
-  setRot: function(a){ rotAngle = clamp(a, -85, 85); },
+  setPhi: function(a){ phi = ((a % 360) + 360) % 360; },
+  setRot: function(dir){ rotKeyDir = dir; },
   holdPull: function(v){ pullHeld = !!v; },
-  step: function(dt){ update(dt); }
-};
+  step: function(dt){ update(dt); },
+  points: function(){ return radishPoints(); },
+  core: { makeCurve: makeCurve, ensureCurve: ensureCurve, idealAngleAt: idealAngleAt,
+          pullDiff: pullDiff, bendInPlane: bendInPlane, leanFor: leanFor,
+          groundContactFor: groundContactFor, nearGroundFor: nearGroundFor,
+          stressRate: stressRate, maxStressFor: maxStressFor }
+}
 </script>
 </body>
 </html>
