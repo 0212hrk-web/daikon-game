@@ -251,6 +251,7 @@ var softenCount = 3, waterCount = 3, milestone = 0;
 var pullHeld = false, dragSpeed = 0, pendingDrag = 0, angleKeyDir = 0, rotKeyDir = 0;
 var groundContact = false, nearGround = false, lastDiff = 0, pullingNow = false;
 var breakAnim = 0, resultShown = false;
+var settingsOpen = false; /* 設定を開いている間は風・負担・アイテム時間を止める */
 /* 風ギミック: calm(穏やか) → warn(予告) → gust(突風) → calm… */
 var windPhase = 'calm', windTimer = 999, windDir = 1, windStrength = 1;
 var windHolding = false;         /* 突風中に指でしっかり押さえているか */
@@ -886,6 +887,14 @@ function finish(){
 }
 var soilSfxTimer = 0;
 function update(dt){
+  if (settingsOpen){
+    /* 音量を変えている間に風で折れたり、土やわらかくの時間が減ったりしない */
+    pullingNow = false; dragSpeed = 0;
+    if (AC && creakGain) creakGain.gain.setTargetAtTime(0, AC.currentTime, 0.05);
+    if (AC && windGain) windGain.gain.setTargetAtTime(0, AC.currentTime, 0.18);
+    updateHUD();
+    return;
+  }
   if (angleKeyDir && state === 'playing'){
     pullAngle = clamp(pullAngle + angleKeyDir * 55 * dt, -70, 70); syncAngleUI();
   }
@@ -1161,12 +1170,22 @@ $('retryBtn').addEventListener('click', function(){
   $('resultOverlay').classList.add('hidden');
   newGame();
 });
-$('gearBtn').addEventListener('click', function(){
-  initAudio(); sfx.click();
+function openSettings(){
+  settingsOpen = true;
+  /* 開く前に押していた操作が裏で続かないようにする */
+  pullHeld = false; pendingDrag = 0; angleKeyDir = 0; rotKeyDir = 0;
+  dragId = null; dragLast = null; dragStart = null; finger = null;
   $('settingsOverlay').classList.remove('hidden');
+}
+function closeSettings(){
+  settingsOpen = false;
+  $('settingsOverlay').classList.add('hidden');
+}
+$('gearBtn').addEventListener('click', function(){
+  initAudio(); sfx.click(); openSettings();
 });
 $('closeSettings').addEventListener('click', function(){
-  sfx.click(); $('settingsOverlay').classList.add('hidden');
+  sfx.click(); closeSettings();
 });
 
 /* 初期表示用に1本用意（スタート前も背景で見える） */
@@ -1204,6 +1223,8 @@ window.__daikon = {
   get windPhase(){ return windPhase; }, get windDir(){ return windDir; },
   get windTimer(){ return windTimer; }, get windStrength(){ return windStrength; },
   get windHolding(){ return windHolding; },
+  get settingsOpen(){ return settingsOpen; },
+  openSettings: openSettings, closeSettings: closeSettings,
   get fingerSpeed(){ return finger ? finger.speed : null; },
   get fingerDist(){ return fingerDistToRadish(); },
   triggerWind: function(dir){ startWindWarn(dir); },
