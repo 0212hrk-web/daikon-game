@@ -533,6 +533,45 @@ function drawRadish(){
     ctx.fillStyle = 'rgba(230,70,50,' + ((sr - 0.55) * 0.35) + ')';
     ctx.fillRect(0, 0, W, H);
   }
+  /* 折れそうになるとヒビが入る（負担45%〜、増えるほど本数・長さ・太さが増す） */
+  if (sr > 0.45 && state === 'playing'){
+    var crackN = sr > 0.85 ? 5 : sr > 0.7 ? 4 : sr > 0.58 ? 2 : 1;
+    var crackGrow = clamp((sr - 0.45) / 0.55, 0, 1); /* 0→1で伸びる */
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    for (var ci = 0; ci < crackN; ci++){
+      /* 決定的な疑似乱数（毎フレーム形が変わってちらつかないように） */
+      var seed = ci * 37.7 + 11.3;
+      function rnd(n){ var v = Math.sin(seed + n * 12.9898) * 43758.5453; return v - Math.floor(v); }
+      var baseIdx = 1 + Math.floor(rnd(1) * 4) + ci;      /* 土の出口付近から */
+      if (baseIdx >= pts.length - 2) baseIdx = pts.length - 3;
+      var segs = 3 + Math.floor(crackGrow * 4);           /* 折れそうなほど長く */
+      var px = pts[baseIdx].x + shX + (rnd(2) - 0.5) * thick * 0.8;
+      var py = pts[baseIdx].y;
+      ctx.strokeStyle = 'rgba(105,82,55,' + (0.55 + crackGrow * 0.45) + ')';
+      ctx.lineWidth = 1.2 + crackGrow * 2.2;
+      ctx.beginPath(); ctx.moveTo(px, py);
+      for (var cs = 1; cs <= segs; cs++){
+        var idx2 = Math.min(baseIdx + cs, pts.length - 1);
+        px = pts[idx2].x + shX + (rnd(2 + cs) - 0.5) * thick * 1.5;
+        py = pts[idx2].y + (rnd(9 + cs) - 0.5) * 6;
+        ctx.lineTo(px, py);
+        /* 枝分かれの小さいヒビ */
+        if (sr > 0.7 && cs % 2 === 0){
+          ctx.moveTo(px, py);
+          ctx.lineTo(px + (rnd(20 + cs) - 0.5) * thick * 1.6, py - 6 - rnd(30 + cs) * 10);
+          ctx.moveTo(px, py);
+        }
+      }
+      ctx.stroke();
+      /* ヒビの縁の白いささくれ */
+      ctx.strokeStyle = 'rgba(255,255,255,' + (0.35 + crackGrow * 0.4) + ')';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(pts[baseIdx].x + shX + (rnd(2) - 0.5) * thick * 0.8 + 1.5, pts[baseIdx].y);
+      ctx.lineTo(px + 1.5, py);
+      ctx.stroke();
+    }
+  }
   ctx.restore();
   if (state === 'broken'){
     /* 折れた断面 */
