@@ -134,7 +134,7 @@
     <h1>🥕 大根抜きゲーム</h1>
     <div class="sub">折れるまで、どこまで長く抜けるかな？</div>
     <div class="howto">
-      ・大根は土の中で<b>曲がって</b>います。曲がりに合わせて<b>引く向き</b>を変えないと、負担がたまって<b>折れて</b>しまいます。終わりは折れたときだけ。何百cmでも抜き続けられます。<br>
+      ・大根は土の中で<b>曲がって</b>います。曲がりに合わせて<b>引く向き</b>を変えないと、負担がたまって<b>折れて</b>しまいます。終わりは折れたときだけ。何百cmでも抜き続けられます。長くなると<b>視点が遠目</b>になって、広く見えるようになります。<br>
       ・土の<b>ふくらみ・ひび割れ</b>と、負担ゲージ・きしむ音・大根のヒビがヒントです。<br>
       ・操作は<b>ドラッグで引く</b>か、向きを決めて<b>「引っ張る」長押し</b>。少しずつ引いて様子を見よう。<br>
       ・<b>↺↻長押し</b>で大根を軸にぐるっと回転（先が横の円を描きます）。半回転すると曲がりが反対側になり、手前向きだと引く向きが合わせにくくなります。<br>
@@ -229,6 +229,12 @@ function pullDiff(pullAngleDeg, bendDeg, phiDeg){
 }
 /* 抜けた部分の垂れ具合(ラジアン)。長くなるほど重みで垂れる */
 function leanFor(pulledCm){ return 1.5 * clamp((pulledCm - 30) / 220, 0, 1); }
+/* カメラのズーム倍率。長く抜くほど視点が遠目になり、映る範囲が広がる。
+   0cm=1.0 / 150cm≒0.79 / 400cm≒0.60 / 1000cm≒0.47、下限0.45で止まる。
+   pulledに対してなめらかに単調減少するので、抜くにつれて少しずつ遠ざかる */
+function zoomFor(pulledCm){
+  return Math.max(0.45, 0.44 + 0.56 * Math.exp(-Math.max(0, pulledCm) / 320));
+}
 /* 地面接触: 垂れて左右に倒れているときだけ当たる。
    手前向き(phi≈90°)や奥向き(270°)に回すと当たらない */
 function groundContactFor(pulledCm, phiDeg){
@@ -269,15 +275,17 @@ function $(id){ return document.getElementById(id); }
 
 /* ================= 背景の種まき ================= */
 function seedBackground(){
+  /* ズームアウトで画面の外側まで見えるよう、背景要素は画面より広い範囲に撒く
+     (xは画面幅に対する割合で、0〜1の外にも置く。ズーム1.0では画面外にある) */
   clouds = []; birds = []; grassBlades = []; flowers = []; soilSpecks = [];
-  for (var i = 0; i < 7; i++) clouds.push({ x: Math.random(), y: 0.04 + Math.random() * 0.24,
+  for (var i = 0; i < 11; i++) clouds.push({ x: -0.8 + Math.random() * 2.6, y: 0.04 + Math.random() * 0.24,
     s: 0.6 + Math.random() * 0.9, v: 0.004 + Math.random() * 0.008 });
-  for (var j = 0; j < 3; j++) birds.push({ x: Math.random(), y: 0.10 + Math.random() * 0.18,
+  for (var j = 0; j < 4; j++) birds.push({ x: -0.6 + Math.random() * 2.2, y: 0.10 + Math.random() * 0.18,
     v: 0.02 + Math.random() * 0.015, ph: Math.random() * 6.28 });
-  for (var k = 0; k < 90; k++) grassBlades.push({ x: Math.random(), h: 8 + Math.random() * 14, ph: Math.random() * 6.28 });
+  for (var k = 0; k < 160; k++) grassBlades.push({ x: -0.6 + Math.random() * 2.2, h: 8 + Math.random() * 14, ph: Math.random() * 6.28 });
   var cols = ['#ff8fb2', '#ffd54f', '#ffffff', '#c39bd3', '#ff9e6b'];
-  for (var m = 0; m < 26; m++) flowers.push({ x: Math.random(), y: Math.random(), c: cols[m % cols.length], ph: Math.random() * 6.28 });
-  for (var n = 0; n < 140; n++) soilSpecks.push({ x: Math.random(), y: Math.random(), r: 1 + Math.random() * 3.2, dark: Math.random() < 0.6 });
+  for (var m = 0; m < 42; m++) flowers.push({ x: -0.6 + Math.random() * 2.2, y: Math.random(), c: cols[m % cols.length], ph: Math.random() * 6.28 });
+  for (var n = 0; n < 230; n++) soilSpecks.push({ x: -0.6 + Math.random() * 2.2, y: Math.random(), r: 1 + Math.random() * 3.2, dark: Math.random() < 0.6 });
 }
 seedBackground();
 
@@ -293,30 +301,40 @@ resize();
 
 function exitPoint(){ return { x: W / 2, y: groundY }; }
 
+/* カメラ: 土の出口を中心にズームアウトする。地面のライン(groundY)は固定で、
+   背景や大根などの「世界」の座標だけが出口に向かって縮み、映る範囲が広がる。
+   HUD・ドック・パネル等のUIはDOMなので影響を受けない */
+function cameraZoom(){ return zoomFor(pulled); }
+function camX(x){ return W / 2 + (x - W / 2) * cameraZoom(); }
+function camY(y){ return groundY + (y - groundY) * cameraZoom(); }
+
 /* 抜けた部分の形（点列）。t=0が土の出口、t=1が葉っぱ側。
    大根を軸に回転(phi)すると先が横の円を描く:
    phi=0 右へ倒れる / 90 手前向き(短く太く見える) / 180 左 / 270 奥向き(小さく)。
-   見た目の長さは漸近的に上限へ近づくので、何百cmでも画面に収まる。 */
+   世界での長さは抜くほど伸び続け、カメラがズームアウトして画面に収める。
+   画面上の長さ lenPx = 世界の長さ × ズーム倍率。 */
 function radishPoints(){
   var ex = exitPoint();
   var phiRad = phi * Math.PI / 180;
   var cosPhi = Math.cos(phiRad), sinPhi = Math.sin(phiRad);
-  var maxLenPx = groundY * 1.18;
-  var lenPx = 16 + maxLenPx * (1 - Math.exp(-pulled / 170));
+  var zoom = cameraZoom();
+  var worldLenPx = 16 + groundY * 2.6 * (1 - Math.exp(-pulled / 420));
+  var lenPx = worldLenPx * zoom;
   var lean = leanFor(pulled);
   if (state === 'broken') lean += breakAnim * 0.55; /* 折れて倒れる */
   var pullTilt = Math.sin(pullAngle * 0.4 * Math.PI / 180);
   var N = 28, ds = lenPx / N;
-  var x3 = 0, y3 = 0, z3 = 0; /* x:右 y:上 z:手前 */
+  var x3 = 0, y3 = 0, z3 = 0; /* x:右 y:上 z:手前（画面px） */
   var pts = [];
   for (var i = 0; i <= N; i++){
     var t = i / N;
-    var scale = clamp(1 + z3 / 850, 0.72, 1.42);        /* 手前ほど大きく、奥ほど小さく */
+    /* 手前ほど大きく、奥ほど小さく（奥行きは世界の距離で評価する） */
+    var scale = clamp(1 + (z3 / zoom) / 850, 0.72, 1.42);
     var sxRaw = (x3 + pullTilt * lenPx * t * 0.22 * (0.35 + 0.65 * Math.abs(cosPhi))) * scale
-      + windSwayPx(t); /* 風でしなる（押さえていると小さい） */
+      + windSwayPx(t) * zoom; /* 風でしなる（押さえていると小さい） */
     var sx = ex.x + Math.tanh(sxRaw / (W * 0.40)) * (W * 0.40); /* 画面内に収める */
     var sy = ex.y - y3 * scale;
-    if (state === 'broken') sy += breakAnim * breakAnim * 70 * t;
+    if (state === 'broken') sy += breakAnim * breakAnim * 70 * t * zoom;
     if (sy > groundY + 6) sy = groundY + 6;              /* 地面より下へは沈まない */
     pts.push({ x: sx, y: sy, t: t, scale: scale, z: z3 });
     if (i < N){
@@ -329,8 +347,8 @@ function radishPoints(){
   }
   var tip = pts[pts.length - 1], pre = pts[pts.length - 4];
   var theta = Math.atan2(tip.x - pre.x, -(tip.y - pre.y)); /* 葉っぱの向き */
-  return { pts: pts, theta: theta, lenPx: lenPx, tip: tip, lean: lean,
-           cosPhi: cosPhi, sinPhi: sinPhi };
+  return { pts: pts, theta: theta, lenPx: lenPx, worldLenPx: worldLenPx, zoom: zoom,
+           tip: tip, lean: lean, cosPhi: cosPhi, sinPhi: sinPhi };
 }
 function checkGround(){
   groundContact = groundContactFor(pulled, phi);
@@ -505,13 +523,14 @@ function drawTree(x, y, s){
   ctx.beginPath(); ctx.arc(x - 8 * s, y - 62 * s, 12 * s, 0, 6.29); ctx.fill();
 }
 function drawBackground(dt){
+  var zoom = cameraZoom(); /* 長く抜くほど遠目になり、背景も小さく広く見える */
   /* 空 */
   var sky = ctx.createLinearGradient(0, 0, 0, groundY);
   sky.addColorStop(0, '#5db9f0'); sky.addColorStop(0.6, '#a5ddf7'); sky.addColorStop(1, '#e3f6e9');
   ctx.fillStyle = sky; ctx.fillRect(0, 0, W, groundY + 2);
   /* 太陽 */
-  var sx = W - 62, sy = 128 + (H > 700 ? 30 : 0);
-  ctx.save(); ctx.translate(sx, sy);
+  var sx = camX(W - 62), sy = camY(128 + (H > 700 ? 30 : 0));
+  ctx.save(); ctx.translate(sx, sy); ctx.scale(zoom, zoom);
   ctx.strokeStyle = 'rgba(255,190,40,.75)'; ctx.lineWidth = 5; ctx.lineCap = 'round';
   for (var i = 0; i < 12; i++){
     var a = timeNow * 0.12 + i * Math.PI / 6;
@@ -528,50 +547,58 @@ function drawBackground(dt){
   var wv = windVisual();
   clouds.forEach(function(c){
     c.x += (c.v + wv * windDir * 0.055) * dt;
-    if (c.x > 1.25) c.x = -0.25;
-    if (c.x < -0.25) c.x = 1.25;
-    drawCloud(c.x * W, c.y * H + 40, c.s * clamp(W / 420, 0.7, 1.15));
+    if (c.x > 1.95) c.x = -0.95;
+    if (c.x < -0.95) c.x = 1.95;
+    drawCloud(camX(c.x * W), camY(c.y * H + 40), c.s * clamp(W / 420, 0.7, 1.15) * zoom);
   });
   /* 鳥 */
-  ctx.strokeStyle = 'rgba(50,70,90,.8)'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(50,70,90,.8)'; ctx.lineWidth = Math.max(1.2, 2.2 * zoom); ctx.lineCap = 'round';
   birds.forEach(function(b){
-    b.x += b.v * dt; if (b.x > 1.1) { b.x = -0.1; b.y = 0.08 + Math.random() * 0.2; }
-    var bx = b.x * W, by = b.y * H + Math.sin(timeNow * 1.3 + b.ph) * 6;
-    var flap = Math.sin(timeNow * 9 + b.ph) * 5;
+    b.x += b.v * dt; if (b.x > 1.75) { b.x = -0.75; b.y = 0.08 + Math.random() * 0.2; }
+    var bx = camX(b.x * W), by = camY(b.y * H + Math.sin(timeNow * 1.3 + b.ph) * 6);
+    var flap = Math.sin(timeNow * 9 + b.ph) * 5 * zoom, bw = 11 * zoom;
     ctx.beginPath();
-    ctx.moveTo(bx - 11, by - flap); ctx.quadraticCurveTo(bx - 4, by + 3, bx, by);
-    ctx.quadraticCurveTo(bx + 4, by + 3, bx + 11, by - flap);
+    ctx.moveTo(bx - bw, by - flap); ctx.quadraticCurveTo(bx - 4 * zoom, by + 3 * zoom, bx, by);
+    ctx.quadraticCurveTo(bx + 4 * zoom, by + 3 * zoom, bx + bw, by - flap);
     ctx.stroke();
   });
-  /* 遠くの山と丘 */
+  /* 遠くの山と丘（画面より広い範囲に描き、ズームアウトで続きが見えてくる） */
+  function hill(pts){ /* pts: [x割合, 高さ(H割合)] の列をなめらかにつなぐ */
+    ctx.beginPath(); ctx.moveTo(camX(pts[0][0] * W), groundY);
+    for (var hi = 1; hi < pts.length; hi++){
+      var px = camX(pts[hi - 1][0] * W), py = camY(groundY - pts[hi - 1][1] * H);
+      var qx = camX(pts[hi][0] * W), qy = camY(groundY - pts[hi][1] * H);
+      ctx.quadraticCurveTo(px, py, (px + qx) / 2, (py + qy) / 2);
+    }
+    var last = pts[pts.length - 1];
+    ctx.lineTo(camX(last[0] * W), camY(groundY - last[1] * H));
+    ctx.lineTo(camX(last[0] * W), groundY); ctx.closePath(); ctx.fill();
+  }
   ctx.fillStyle = '#8fc7a8';
-  ctx.beginPath(); ctx.moveTo(0, groundY);
-  ctx.quadraticCurveTo(W * 0.16, groundY - H * 0.20, W * 0.34, groundY - H * 0.07);
-  ctx.quadraticCurveTo(W * 0.52, groundY - H * 0.24, W * 0.72, groundY - H * 0.08);
-  ctx.quadraticCurveTo(W * 0.88, groundY - H * 0.17, W, groundY - H * 0.05);
-  ctx.lineTo(W, groundY); ctx.closePath(); ctx.fill();
+  hill([[-0.8, 0.06], [-0.45, 0.18], [-0.1, 0.07], [0.16, 0.20], [0.34, 0.07],
+        [0.52, 0.24], [0.72, 0.08], [0.88, 0.17], [1.1, 0.06], [1.45, 0.19], [1.8, 0.07]]);
   ctx.fillStyle = '#6fbf63';
-  ctx.beginPath(); ctx.moveTo(0, groundY);
-  ctx.quadraticCurveTo(W * 0.25, groundY - H * 0.085, W * 0.55, groundY - H * 0.03);
-  ctx.quadraticCurveTo(W * 0.82, groundY - H * 0.09, W, groundY - H * 0.025);
-  ctx.lineTo(W, groundY); ctx.closePath(); ctx.fill();
-  drawTree(W * 0.10, groundY - 4, clamp(W / 420, 0.75, 1.1));
-  drawTree(W * 0.90, groundY - 2, clamp(W / 420, 0.65, 0.95));
-  drawTree(W * 0.78, groundY - 8, clamp(W / 420, 0.5, 0.75));
+  hill([[-0.8, 0.03], [-0.4, 0.09], [0.0, 0.035], [0.25, 0.085], [0.55, 0.03],
+        [0.82, 0.09], [1.1, 0.03], [1.45, 0.085], [1.8, 0.035]]);
+  /* 木（画面外のものはズームアウトすると見えてくる） */
+  [[-0.30, 0.95], [0.10, 1.0], [0.78, 0.62], [0.90, 0.8], [1.32, 0.95]].forEach(function(tr){
+    drawTree(camX(tr[0] * W), groundY - 3 * zoom,
+      clamp(W / 420, 0.65, 1.05) * tr[1] * zoom);
+  });
   /* 草花 */
   flowers.forEach(function(f){
-    var fx = f.x * W, fy = groundY - 3 - f.y * 16;
-    var sway = Math.sin(timeNow * 2 + f.ph) * 2
-      + windVisual() * windDir * (5 + Math.sin(timeNow * 7 + f.ph) * 3); /* 風でざわつく */
-    ctx.strokeStyle = '#3e8e3a'; ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.moveTo(fx, groundY); ctx.quadraticCurveTo(fx + sway, fy + 6, fx + sway * 1.6, fy); ctx.stroke();
+    var fx = camX(f.x * W), fy = camY(groundY - 3 - f.y * 16);
+    var sway = (Math.sin(timeNow * 2 + f.ph) * 2
+      + windVisual() * windDir * (5 + Math.sin(timeNow * 7 + f.ph) * 3)) * zoom; /* 風でざわつく */
+    ctx.strokeStyle = '#3e8e3a'; ctx.lineWidth = Math.max(0.9, 1.6 * zoom);
+    ctx.beginPath(); ctx.moveTo(fx, groundY); ctx.quadraticCurveTo(fx + sway, fy + 6 * zoom, fx + sway * 1.6, fy); ctx.stroke();
     ctx.fillStyle = f.c;
     for (var p = 0; p < 5; p++){
       var pa = p * 6.283 / 5 + f.ph;
-      ctx.beginPath(); ctx.arc(fx + sway * 1.6 + Math.cos(pa) * 3.4, fy + Math.sin(pa) * 3.4, 2.8, 0, 6.29); ctx.fill();
+      ctx.beginPath(); ctx.arc(fx + sway * 1.6 + Math.cos(pa) * 3.4 * zoom, fy + Math.sin(pa) * 3.4 * zoom, 2.8 * zoom, 0, 6.29); ctx.fill();
     }
     ctx.fillStyle = '#ffcf3f';
-    ctx.beginPath(); ctx.arc(fx + sway * 1.6, fy, 2.2, 0, 6.29); ctx.fill();
+    ctx.beginPath(); ctx.arc(fx + sway * 1.6, fy, 2.2 * zoom, 0, 6.29); ctx.fill();
   });
   /* 土（下1/3）。やわらかくすると色が明るくなる */
   var soft = softenLeft > 0 ? clamp(softenLeft / 2, 0, 1) : 0;
@@ -582,16 +609,19 @@ function drawBackground(dt){
   ctx.fillStyle = soil; ctx.fillRect(0, groundY, W, H - groundY);
   soilSpecks.forEach(function(s){
     ctx.fillStyle = s.dark ? 'rgba(40,24,10,.35)' : 'rgba(255,225,180,.28)';
-    ctx.beginPath(); ctx.ellipse(s.x * W, groundY + 8 + s.y * (H - groundY - 14), s.r * 1.6, s.r, 0, 0, 6.29); ctx.fill();
+    /* ズームアウトしても土の下まで粒が見えるよう、深さは広めに撒く */
+    ctx.beginPath(); ctx.ellipse(camX(s.x * W),
+      camY(groundY + 8 + s.y * (H - groundY - 14) / 0.45),
+      s.r * 1.6 * zoom, s.r * zoom, 0, 0, 6.29); ctx.fill();
   });
-  /* 地面の草の縁（揺れる） */
-  ctx.fillStyle = '#57b84a'; ctx.fillRect(0, groundY - 5, W, 8);
-  ctx.strokeStyle = '#3e9c34'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  /* 地面の草の縁（揺れる）。地面のライン自体は固定 */
+  ctx.fillStyle = '#57b84a'; ctx.fillRect(0, groundY - 5 * zoom, W, 8 * zoom);
+  ctx.strokeStyle = '#3e9c34'; ctx.lineWidth = Math.max(1, 2 * zoom); ctx.lineCap = 'round';
   grassBlades.forEach(function(g){
-    var gx = g.x * W, sway = Math.sin(timeNow * 2.4 + g.ph) * 3
-      + windVisual() * windDir * (7 + Math.sin(timeNow * 8 + g.ph) * 4); /* 風でなびく */
-    ctx.beginPath(); ctx.moveTo(gx, groundY - 3);
-    ctx.quadraticCurveTo(gx + sway * 0.5, groundY - g.h * 0.6, gx + sway, groundY - g.h);
+    var gx = camX(g.x * W), sway = (Math.sin(timeNow * 2.4 + g.ph) * 3
+      + windVisual() * windDir * (7 + Math.sin(timeNow * 8 + g.ph) * 4)) * zoom; /* 風でなびく */
+    ctx.beginPath(); ctx.moveTo(gx, groundY - 3 * zoom);
+    ctx.quadraticCurveTo(gx + sway * 0.5, groundY - g.h * 0.6 * zoom, gx + sway, groundY - g.h * zoom);
     ctx.stroke();
   });
 }
@@ -601,27 +631,28 @@ function drawHint(){
   var ideal = bendInPlane(bend, phi); /* 回転後の画面内の曲がり */
   var depth = bend * Math.sin(phi * Math.PI / 180); /* +手前向き / -奥向き */
   var ex = exitPoint();
-  var off = Math.sin(ideal * Math.PI / 180) * 52;
+  var zoom = cameraZoom();
+  var off = Math.sin(ideal * Math.PI / 180) * 52 * zoom;
   /* 土のふくらみ（画面内の曲がりの向きにずれ、手前向きだと大きく奥向きだと小さい） */
-  var moundScale = 1 + clamp(depth, -55, 55) / 55 * 0.35;
+  var moundScale = (1 + clamp(depth, -55, 55) / 55 * 0.35) * zoom;
   ctx.fillStyle = 'rgba(120,82,44,.9)';
-  ctx.beginPath(); ctx.ellipse(ex.x + off * 0.55, groundY + 3, 46 * moundScale, 13 * moundScale, 0, Math.PI, 6.29); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(ex.x + off * 0.55, groundY + 3 * zoom, 46 * moundScale, 13 * moundScale, 0, Math.PI, 6.29); ctx.fill();
   ctx.fillStyle = 'rgba(150,105,58,.9)';
-  ctx.beginPath(); ctx.ellipse(ex.x + off * 0.55, groundY + 1, 34 * moundScale, 10 * moundScale, 0, Math.PI, 6.29); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(ex.x + off * 0.55, groundY + 1 * zoom, 34 * moundScale, 10 * moundScale, 0, Math.PI, 6.29); ctx.fill();
   /* ひび割れ（向き側に伸びる） */
   var dir = ideal === 0 ? 1 : Math.sign(ideal);
-  var crackLen = 14 + Math.abs(ideal) * 1.15;
-  ctx.strokeStyle = 'rgba(50,32,14,.75)'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  var crackLen = (14 + Math.abs(ideal) * 1.15) * zoom;
+  ctx.strokeStyle = 'rgba(50,32,14,.75)'; ctx.lineWidth = Math.max(1.1, 2 * zoom); ctx.lineCap = 'round';
   for (var i = 0; i < 3; i++){
-    var yy = groundY + 5 + i * 6, xx = ex.x + dir * (10 + i * 4);
+    var yy = groundY + (5 + i * 6) * zoom, xx = ex.x + dir * (10 + i * 4) * zoom;
     ctx.beginPath(); ctx.moveTo(xx, yy);
-    ctx.lineTo(xx + dir * crackLen * 0.55, yy + 3 + (i % 2) * 3);
-    ctx.lineTo(xx + dir * crackLen, yy + 1 + i * 2);
+    ctx.lineTo(xx + dir * crackLen * 0.55, yy + (3 + (i % 2) * 3) * zoom);
+    ctx.lineTo(xx + dir * crackLen, yy + (1 + i * 2) * zoom);
     ctx.stroke();
   }
   /* 穴 */
   ctx.fillStyle = '#3d2812';
-  ctx.beginPath(); ctx.ellipse(ex.x, groundY + 2, 17 + waterUses * 1.6, 6.5, 0, 0, 6.29); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(ex.x, groundY + 2 * zoom, (17 + waterUses * 1.6) * zoom, 6.5 * zoom, 0, 0, 6.29); ctx.fill();
 }
 function drawRadish(){
   var r = radishPoints(), pts = r.pts;
@@ -631,19 +662,19 @@ function drawRadish(){
     ctx.save();
     ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 2; ctx.setLineDash([6, 6]);
     ctx.beginPath();
-    var guideR = clamp(r.lenPx * Math.sin(r.lean) * 0.55, 30, W * 0.42);
-    ctx.ellipse(ex0.x, groundY + 8, guideR, Math.max(8, guideR * 0.20), 0, 0, 6.29);
+    var guideR = clamp(r.lenPx * Math.sin(r.lean) * 0.55, 30 * r.zoom, W * 0.42);
+    ctx.ellipse(ex0.x, groundY + 8 * r.zoom, guideR, Math.max(8 * r.zoom, guideR * 0.20), 0, 0, 6.29);
     ctx.stroke(); ctx.restore();
   }
   /* 地面の影（手前ほど大きく濃く、奥ほど小さく薄く） */
   ctx.fillStyle = 'rgba(40,60,20,' + (0.13 + Math.max(0, r.sinPhi) * 0.10) + ')';
   ctx.beginPath();
-  ctx.ellipse(r.tip.x, groundY + 9, 30 * r.tip.scale, 7 * r.tip.scale, 0, 0, 6.29);
+  ctx.ellipse(r.tip.x, groundY + 9 * r.zoom, 30 * r.tip.scale * r.zoom, 7 * r.tip.scale * r.zoom, 0, 0, 6.29);
   ctx.fill();
   var shake = (state === 'playing' && pullingNow && lastDiff > TOLERANCE_DEG)
-    ? Math.min(3.2, (lastDiff - TOLERANCE_DEG) * 0.07) : 0;
+    ? Math.min(3.2, (lastDiff - TOLERANCE_DEG) * 0.07) * r.zoom : 0;
   var shX = shake ? (Math.random() - 0.5) * 2 * shake : 0;
-  var thick = 13.5 + waterUses * 2.4;                 /* 水で太くなる */
+  var thick = (13.5 + waterUses * 2.4) * r.zoom;       /* 水で太くなる。ズームアウトで細く見える */
   var frac = 1 - Math.exp(-pulled / 200);             /* 長いほど出口側が細く見える */
   function halfW(t){ /* t=0 出口側（細い）→ t=1 葉側（太い） */
     return lerp(thick * (1 - frac * 0.5), thick, Math.pow(t, 0.8));
@@ -717,7 +748,7 @@ function drawRadish(){
       var px = pts[baseIdx].x + shX + (rnd(2) - 0.5) * thick * 0.8;
       var py = pts[baseIdx].y;
       ctx.strokeStyle = 'rgba(105,82,55,' + (0.55 + crackGrow * 0.45) + ')';
-      ctx.lineWidth = 1.2 + crackGrow * 2.2;
+      ctx.lineWidth = Math.max(0.9, (1.2 + crackGrow * 2.2) * r.zoom);
       ctx.beginPath(); ctx.moveTo(px, py);
       for (var cs = 1; cs <= segs; cs++){
         var idx2 = Math.min(baseIdx + cs, pts.length - 1);
@@ -753,7 +784,7 @@ function drawRadish(){
     + windVisual() * windDir * (windHolding ? 0.05 : 0.22)
     + windVisual() * Math.sin(timeNow * 11) * (windHolding ? 0.02 : 0.09); /* 風で葉がばたつく */
   ctx.save(); ctx.translate(tip.x + shX, tip.y); ctx.rotate(r.theta + sway);
-  ctx.scale(tip.scale, tip.scale);
+  ctx.scale(tip.scale * r.zoom, tip.scale * r.zoom); /* 葉っぱも遠目で小さく */
   var leafCols = ['#3e9c34', '#57b84a', '#2e7d1c', '#6fce5a', '#479e3a'];
   for (var L = 0; L < 5; L++){
     var leafPhase = phi * Math.PI / 180 + L * 6.283 / 5; /* 軸回転で葉の向きが回る */
@@ -797,7 +828,7 @@ function drawParticles(dt){
     p.age += dt; p.vy += p.grav * dt; p.x += p.vx * dt; p.y += p.vy * dt;
     ctx.globalAlpha = clamp(1 - p.age / p.life, 0, 1);
     ctx.fillStyle = p.c;
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.s, 0, 6.29); ctx.fill();
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.s * (0.55 + 0.45 * cameraZoom()), 0, 6.29); ctx.fill();
   });
   ctx.globalAlpha = 1;
 }
@@ -820,7 +851,8 @@ function drawWindLeaves(dt){
     l.x += l.vx * dt; l.y += (l.vy + Math.sin(timeNow * 6 + l.rot) * 36) * dt; l.rot += l.vr * dt;
     ctx.save(); ctx.translate(l.x, l.y); ctx.rotate(l.rot);
     ctx.fillStyle = l.c;
-    ctx.beginPath(); ctx.ellipse(0, 0, l.s, l.s * 0.45, 0, 0, 6.29); ctx.fill();
+    var ls = l.s * (0.6 + 0.4 * cameraZoom());
+    ctx.beginPath(); ctx.ellipse(0, 0, ls, ls * 0.45, 0, 0, 6.29); ctx.fill();
     ctx.restore();
   });
   /* 風の筋（突風のとき） */
@@ -1210,6 +1242,7 @@ requestAnimationFrame(frame);
 /* テスト用フック */
 window.__daikon = {
   get state(){ return state; }, get pulled(){ return pulled; },
+  get zoom(){ return cameraZoom(); },
   get stress(){ return stress; },
   get maxStress(){ return maxStressFor(waterUses); },
   get bend(){ return idealAngleAt(curve, pulled); },
@@ -1245,7 +1278,7 @@ window.__daikon = {
   core: { makeCurve: makeCurve, ensureCurve: ensureCurve, idealAngleAt: idealAngleAt,
           pullDiff: pullDiff, bendInPlane: bendInPlane, leanFor: leanFor,
           groundContactFor: groundContactFor, nearGroundFor: nearGroundFor,
-          stressRate: stressRate, maxStressFor: maxStressFor }
+          stressRate: stressRate, maxStressFor: maxStressFor, zoomFor: zoomFor }
 }
 </script>
 </body>
